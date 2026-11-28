@@ -1,0 +1,38 @@
+# Optional hardened overlay: owner credentials are used only by postgres and migrator.
+services:
+  migrator:
+    build: .
+    init: true
+    command: ["node","--experimental-strip-types","apps/migrate/main.ts"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: plixfen
+      PGUSER: plixfen
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      PG_RUNTIME_PASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+  app:
+    environment:
+      PGUSER: plixfen_runtime
+      PGPASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
+      PG_RUNTIME_ROLE: "true"
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+  worker:
+    environment:
+      PGUSER: plixfen_runtime
+      PGPASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
+      PG_RUNTIME_ROLE: "true"
+    depends_on:
+      migrator:
+        condition: service_completed_successfully

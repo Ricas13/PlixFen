@@ -41,7 +41,16 @@ jobs:
           bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen_restore_ci
           docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen_restore_ci -c "SELECT count(*) FROM payment_transactions;"
           if bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen; then exit 1; fi
+      - name: Hardened runtime role
+        env:
+          PG_RUNTIME_PASSWORD: ci-only-separate-runtime-password-123
+        run: |
+          docker compose stop app worker
+          docker compose -f compose.yaml -f compose.secure.yaml run --rm migrator
+          docker compose -f compose.yaml -f compose.secure.yaml run --rm --no-deps app node --experimental-strip-types tests/runtime-role-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml up -d --wait
+          curl --fail http://127.0.0.1:3000/health
       - if: failure()
         run: docker compose logs
       - if: always()
-        run: docker compose down -v
+        run: docker compose down -v --remove-orphans
