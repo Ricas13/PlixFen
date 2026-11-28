@@ -1,0 +1,22 @@
+# Full-platform PR delivery gates
+
+This branch is a development implementation, not production certification. Keep all real commercial activation disabled until the provider capabilities, content rights and merchant approvals are verified.
+
+- [x] Docker baseline and database migrations
+- [x] Admin authentication and draft catalogue
+- [x] Tenant-scoped commerce tables and transactional credit ledger
+- [x] Durable job primitives with lease fencing
+- [x] Paid-value arithmetic, upgrade/downgrade timing, membership count tests
+- [ ] Live provider connection and discovery
+- [ ] Provider-specific policy enforcement, account provisioning and reconciliation
+- [ ] Customer authentication and public storefront with verified eligibility
+- [ ] Reseller authentication, onboarding, grants, membership billing
+- [ ] Real merchant onboarding, signed webhook verification and settlement
+- [ ] Checkout, renewal, cancellation and plan-change execution
+- [ ] Credit reservations, financial reconciliation and refunds
+- [ ] Bulk migration execution and rollback
+- [ ] MFA, recovery, least privilege, independent tenancy penetration tests
+- [ ] Notification integrations, platform billing, backups and observability
+- [ ] Live end-to-end and legal/commercial certification
+
+No checkbox represents live integration certification. Tests are required for each implementation increment.
