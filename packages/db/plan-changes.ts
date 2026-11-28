@@ -36,11 +36,11 @@ export async function preparePlanChange(s:Scope,id:string,target:string){
  const now=Date.now(),end=new Date(sub.period_end).getTime();let amount=next.priceMinor,kind='downgrade_renewal';
  if(now<end){
  if(scheduled||next.timing!=='immediate_after_settlement'||sub.state!=='paid'||end-now<3600000)throw Error('change_ineligible');
- const segments=(await c.query('SELECT * FROM paid_value_intervals WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND ends_at>now() ORDER BY starts_at',[s.organisationId,s.sellerId,id])).rows;
+ const segments=(await c.query('SELECT i.*,coalesce(r.refunded_minor,0) AS refunded_minor FROM paid_value_intervals i LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(i.organisation_id,i.seller_id,i.payment_id) WHERE i.organisation_id=$1 AND i.seller_id=$2 AND i.subscription_id=$3 AND i.ends_at>now() ORDER BY i.starts_at',[s.organisationId,s.sellerId,id])).rows;
  // Current implementation intentionally rejects prepaid extensions or a second
  // upgrade in the same period. Never consume a future paid interval silently.
  if(segments.length!==1||new Date(segments[0].starts_at).getTime()>now||new Date(segments[0].ends_at).getTime()!==end)throw Error('change_requires_review');
- const seg=segments[0],quote=upgradeQuote({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(end),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency},BigInt(next.priceMinor),next.currency,BigInt(now));
+ const seg=segments[0];if(BigInt(seg.refunded_minor)>0n)throw Error('change_requires_review');const quote=upgradeQuote({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(end),paidMinor:BigInt(seg.paid_minor),refundedMinor:BigInt(seg.refunded_minor),currency:seg.currency},BigInt(next.priceMinor),next.currency,BigInt(now));
  if(quote.unusedMinor>0n||quote.additionalMinor<50n)throw Error('change_requires_review');amount=Number(quote.additionalMinor);kind='upgrade';
  }else if(!scheduled||scheduled.target_version_id!==target||next.timing!=='renewal')throw Error('change_ineligible');
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
@@ -57,6 +57,7 @@ export async function applyPaidPlanChange(c:PoolClient,q:any,payment:string){
  const r=await c.query('SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',scope);const sub=r.rows[0];
  if(!sub||sub.version_id!==snap.oldVersion||sub.customer_id!==q.customer_id||sub.server_id!==q.server_id||sub.currency!==q.currency||new Date(sub.period_end).toISOString()!==snap.periodEnd||!['paid','expired'].includes(sub.state))throw Error('change_requires_review');
  if(q.change_kind==='upgrade'){
+ const refunds=await c.query("SELECT 1 FROM paid_value_intervals i JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(i.organisation_id,i.seller_id,i.payment_id) WHERE i.organisation_id=$1 AND i.seller_id=$2 AND i.subscription_id=$3 AND i.ends_at>now() AND r.refunded_minor>0",scope);if(refunds.rowCount)throw Error('change_requires_review');
  if(sub.state!=='paid'||new Date(sub.period_end).getTime()<=Date.now())throw Error('change_requires_review');
  await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,q.version_id,snap.fullPriceMinor]);
  await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8)',[scope[0],scope[1],randomUUID(),scope[2],payment,sub.period_end,q.price_minor,q.currency]);

@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseStripeTestExpiry,parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
 import {reserveCheckoutFunding,finalizeCheckoutFunding} from './checkout-funding.ts';
+import {recordStripeTestRefund} from './refunds.ts';
 import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
@@ -50,6 +51,7 @@ export async function openTestCheckout(s:Scope,id:string,config:{key:string;publ
 }
 // Deliberately sandbox-only. No public handler or live merchant activation.
 export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
+ const refund=await recordStripeTestRefund(raw,signature,secret,nowSeconds);if(refund)return refund;
  const expiry=parseStripeTestExpiry(raw,signature,secret,nowSeconds);
  if(expiry){
  // Only a signed terminal unpaid event, tied to this merchant and session,

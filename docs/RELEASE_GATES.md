@@ -34,7 +34,8 @@ This branch is a development implementation, not production certification. Keep 
 - [ ] Live checkout, recurring renewal, cancellation, prepaid/multi-interval and reseller plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry
-- [ ] Production financial reconciliation, refunds and paid upgrades
+- [x] Test-mode Stripe cumulative refund reconciliation, duplicate/out-of-order protection, payment history and explicit access review
+- [ ] Production financial reconciliation, refund initiation, wholesale refund policy and proportional reseller paid upgrades
 - [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
 - [x] Docker operations worker for expiry, discovery refresh and desired-state updates

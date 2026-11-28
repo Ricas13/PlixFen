@@ -42,3 +42,9 @@ export function parseStripeTestExpiry(raw:Buffer,header:string,secret:string,now
  if(session.mode!=='payment'||session.livemode!==false||session.status!=='expired'||session.payment_status!=='unpaid')throw Error('invalid_stripe_event');
  return {account:field(event.account,/^acct_[a-zA-Z0-9]+$/),checkoutId:field(record(session.metadata).plixfen_checkout,/^[a-f0-9-]{36}$/i),sessionId:field(session.id,/^cs_test_[a-zA-Z0-9_]+$/)};
 }
+
+export function parseStripeTestRefund(raw:Buffer,header:string,secret:string,nowSeconds?:number){
+ verifyStripeSignature(raw,header,secret,nowSeconds);const event=record(JSON.parse(raw.toString('utf8')));if(event.livemode!==false)throw Error('live_payments_disabled');if(event.type!=='charge.refunded')return null;
+ const charge=record(record(event.data).object);if(charge.livemode!==false||charge.paid!==true||!Number.isSafeInteger(charge.amount)||!Number.isSafeInteger(charge.amount_refunded)||Number(charge.amount_refunded)<=0||Number(charge.amount_refunded)>Number(charge.amount))throw Error('invalid_stripe_event');
+ return {eventId:field(event.id,/^evt_[a-zA-Z0-9_]+$/),account:field(event.account,/^acct_[a-zA-Z0-9]+$/),chargeId:field(charge.id,/^ch_[a-zA-Z0-9_]+$/),paymentId:field(charge.payment_intent,/^pi_[a-zA-Z0-9_]+$/),amountMinor:Number(charge.amount),refundedMinor:Number(charge.amount_refunded),currency:field(charge.currency,/^(gbp|usd|eur)$/).toUpperCase()};
+}

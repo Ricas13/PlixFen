@@ -195,6 +195,12 @@ try{
  await q("UPDATE commercial_subscriptions SET state='expired',period_start=now()-interval '31 days',period_end=now()-interval '1 day' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[org,seller,changing]);
  const down=await preparePlanChange(secondScope,changing,version);assert.equal(down.amountMinor,600);assert.equal(await settleQuote(secondScope,down),changing);
  assert.equal((await resolveDesiredAccess(org,seller,changing)).policy.streams,2);
+ const refundEvent=signed({id:'evt_refund_'+freshQuote.id.replaceAll('-',''),type:'charge.refunded',account:quote.account,livemode:false,data:{object:{id:'ch_'+freshQuote.id.replaceAll('-',''),livemode:false,paid:true,payment_intent:'pi_'+freshQuote.id.replaceAll('-',''),amount:600,amount_refunded:200,currency:'gbp'}}});
+ assert.equal((await settleStripeTestWebhook(refundEvent.raw,refundEvent.signature,secret,timestamp)).status,'refund_recorded');
+ assert.equal((await settleStripeTestWebhook(refundEvent.raw,refundEvent.signature,secret,timestamp)).status,'refund_duplicate');
+ const refundTotal=await q('SELECT refunded_minor FROM payment_refund_totals WHERE organisation_id=$1 AND seller_id=$2',[org,seller]);assert.equal(refundTotal.rows[0].refunded_minor,'200');
+ assert.equal((await resolveDesiredAccess(org,seller,changing)).policy.enabled,true); // Refund review never silently changes access.
+
  assert.equal((await q('SELECT count(*) FROM subscription_plan_history WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,changing])).rows[0].count,'2');
  console.log('End-to-end checkout, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}
