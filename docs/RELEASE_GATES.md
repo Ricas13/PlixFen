@@ -32,7 +32,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Test-mode one-time extensions preserve assignment, original contract terms and non-overlapping paid-value intervals; capacity reservation at checkout
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [x] Direct-seller sandbox one-time plan changes: immediate paid upgrade for a single current paid interval, scheduled downgrade applied on paid renewal after expiry; immutable plan history
-- [x] Direct-seller Stripe sandbox recurring checkout, invoice-backed paid periods, cancellation at renewal and capacity reservation; integration verification pending
+- [x] Direct-seller Stripe sandbox recurring checkout, invoice-backed paid periods, cancellation at renewal and capacity reservation; synthetic integration coverage for initial invoice, retry, renewal, failed payment and cancellation
 - [ ] Live recurring checkout, reseller recurring funding and recurring plan changes, prepaid/multi-interval and reseller plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry

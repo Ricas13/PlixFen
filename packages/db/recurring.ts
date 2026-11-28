@@ -22,6 +22,12 @@ export async function handleStripeRecurringEvent(raw:Buffer,signature:string,sec
  else await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending'",[...scope,q.id]);
  await c.query('COMMIT');return {status:'recurring_ended'} as const;
  }
+ if(e.kind==='failed'){
+ const existing=await c.query('SELECT 1 FROM recurring_invoice_receipts WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_invoice_id=$4',[...scope,merchant.id,e.invoiceId]);
+ const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,'invoice.payment_failed') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,e.account,e.eventId]);
+ if(event.rowCount&&!existing.rowCount&&contract.status!=='ended')await c.query("UPDATE recurring_contracts SET status='past_due' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id]);
+ await c.query('COMMIT');return {status:'recurring_payment_failed'} as const;
+ }
  if(Number(q.price_minor)!==e.amountMinor||q.currency!==e.currency||e.end-e.start!==Number(q.duration_days)*86400)throw Error('settlement_mismatch');
  const prior=await c.query('SELECT r.*,p.external_payment_id FROM recurring_invoice_receipts r JOIN payment_transactions p ON (p.organisation_id,p.seller_id,p.id)=(r.organisation_id,r.seller_id,r.payment_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.merchant_id=$3 AND r.external_invoice_id=$4',[...scope,merchant.id,e.invoiceId]);
  if(prior.rowCount){if(prior.rows[0].external_payment_id!==e.paymentId||prior.rows[0].contract_id!==contract.id)throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:contract.subscription_id as string} as const;}

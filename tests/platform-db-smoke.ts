@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 import {cancelUnlaunchedCheckout,customerPendingCheckouts,prepareTestExtension,prepareTestCheckout,openTestCheckout,settleStripeTestWebhook,configureStripeTestMerchant} from '../packages/db/payments.ts';
+import {requestRecurringCancellation,customerRecurringContracts} from '../packages/db/recurring.ts';
 import {preparePlanChange,scheduleDowngrade,cancelScheduledDowngrade} from '../packages/db/plan-changes.ts';
 import {publishVersion,publicCatalogue} from '../packages/db/storefront.ts';
 import {changeManualHold,changeResellerSuspension,saveOverride,createMigrationPreview,latestMigrationPreview,resolveDesiredAccess} from '../packages/db/operations.ts';
@@ -202,5 +203,35 @@ try{
  assert.equal((await resolveDesiredAccess(org,seller,changing)).policy.enabled,true); // Refund review never silently changes access.
 
  assert.equal((await q('SELECT count(*) FROM subscription_plan_history WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,changing])).rows[0].count,'2');
- console.log('End-to-end checkout, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
+ const recurringPlan=randomUUID(),recurringVersion=randomUUID();
+ await q('INSERT INTO plans(organisation_id,seller_id,id) VALUES($1,$2,$3)',[org,seller,recurringPlan]);
+ await q("INSERT INTO plan_versions(organisation_id,seller_id,plan_id,id,version,name,provider,price_minor,currency,duration_days,streams,billing) VALUES($1,$2,$3,$4,1,'Recurring fixture','silo',800,'GBP',30,2,'recurring')",[org,seller,recurringPlan,recurringVersion]);
+ await q("INSERT INTO plan_servers VALUES($1,$2,$3,$4,'silo')",[org,seller,recurringVersion,source]);await q('INSERT INTO plan_libraries VALUES($1,$2,$3,$4)',[org,seller,recurringVersion,library]);await publishVersion(a,recurringVersion);
+ const recurringQuote=await prepareTestCheckout(u,recurringVersion,source);
+ const recurringSession=await openTestCheckout(u,recurringQuote.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async(_input,init)=>{assert.equal((init?.body as URLSearchParams).get('mode'),'subscription');assert.equal((init?.body as URLSearchParams).get('line_items[0][price_data][recurring][interval_count]'),'30');return Response.json({id:'cs_test_'+recurringQuote.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false});});
+ const extSub='sub_'+recurringQuote.id.replaceAll('-',''),meta={plixfen_checkout:recurringQuote.id};
+ const subscriptionEvent=signed({id:'evt_bind_'+recurringQuote.id.replaceAll('-',''),type:'checkout.session.completed',account:recurringQuote.account,livemode:false,data:{object:{mode:'subscription',status:'complete',id:recurringSession.id,subscription:extSub,livemode:false,metadata:meta}}});
+ const day=86400,periodStart=Math.floor(Date.now()/1000)-15*day,periodEnd=periodStart+30*day;
+ const invoice=(seq:string,start:number,end:number)=>({id:'evt_inv_'+seq+recurringQuote.id.replaceAll('-',''),type:'invoice.paid',account:recurringQuote.account,livemode:false,data:{object:{id:'in_'+seq+recurringQuote.id.replaceAll('-',''),subscription:extSub,subscription_details:{metadata:meta},livemode:false,status:'paid',paid:true,paid_out_of_band:false,billing_reason:seq==='1'?'subscription_create':'subscription_cycle',currency:'gbp',amount_due:800,amount_paid:800,payment_intent:'pi_inv_'+seq+recurringQuote.id.replaceAll('-',''),lines:{has_more:false,data:[{type:'subscription',subscription:extSub,proration:false,quantity:1,amount:800,currency:'gbp',period:{start,end}}]}}}});
+ const initialInvoice=signed(invoice('1',periodStart,periodEnd));
+ await assert.rejects(settleStripeTestWebhook(initialInvoice.raw,initialInvoice.signature,secret,timestamp),/recurring_binding_pending/);
+ assert.equal((await settleStripeTestWebhook(subscriptionEvent.raw,subscriptionEvent.signature,secret,timestamp)).status,'recurring_bound');
+ assert.equal((await q('SELECT subscription_id FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3',[org,seller,recurringQuote.id])).rows[0].subscription_id,null);
+ const first=await settleStripeTestWebhook(initialInvoice.raw,initialInvoice.signature,secret,timestamp);assert.equal(first.status,'settled');if(first.status!=='settled')throw Error('recurring settlement failed');const recurringSub=first.subscriptionId;
+ assert.equal((await settleStripeTestWebhook(initialInvoice.raw,initialInvoice.signature,secret,timestamp)).status,'duplicate');
+ assert.equal((await resolveDesiredAccess(org,seller,recurringSub)).policy.enabled,true);
+ const nextInvoice=invoice('2',periodEnd,periodEnd+30*day);const failed=signed({...nextInvoice,type:'invoice.payment_failed',id:'evt_failed_'+recurringQuote.id.replaceAll('-',''),data:{object:{...nextInvoice.data.object,paid:false,status:'open',amount_paid:0}}});
+ assert.equal((await settleStripeTestWebhook(failed.raw,failed.signature,secret,timestamp)).status,'recurring_payment_failed');
+ assert.equal((await resolveDesiredAccess(org,seller,recurringSub)).policy.enabled,true);
+ const renewal=signed(nextInvoice),second=await settleStripeTestWebhook(renewal.raw,renewal.signature,secret,timestamp);assert.equal(second.status,'settled');if(second.status!=='settled')throw Error('renewal failed');assert.equal(second.subscriptionId,recurringSub);
+ assert.equal((await q('SELECT period_end FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,recurringSub])).rows[0].period_end.getTime(),(periodEnd+30*day)*1000);
+ const contract=(await customerRecurringContracts(u)).find(x=>x.name==='Recurring fixture')!;
+ await assert.rejects(requestRecurringCancellation(secondScope,contract.id,'sk_test_fixture'),/recurring_not_found/);
+ await requestRecurringCancellation(u,contract.id,'sk_test_fixture',async(input,init)=>{assert.equal(String(input),'https://api.stripe.com/v1/subscriptions/'+extSub);assert.equal((init?.body as URLSearchParams).get('cancel_at_period_end'),'true');return Response.json({id:extSub,livemode:false,cancel_at_period_end:true});});
+ assert.equal((await customerRecurringContracts(u)).find(x=>x.id===contract.id)?.cancelAtEnd,true);
+ assert.equal((await resolveDesiredAccess(org,seller,recurringSub)).policy.enabled,true);
+ const endEvent=signed({id:'evt_ended_'+recurringQuote.id.replaceAll('-',''),type:'customer.subscription.deleted',account:recurringQuote.account,livemode:false,data:{object:{id:extSub,livemode:false,status:'canceled',metadata:meta}}});
+ assert.equal((await settleStripeTestWebhook(endEvent.raw,endEvent.signature,secret,timestamp)).status,'recurring_ended');
+ assert.equal((await resolveDesiredAccess(org,seller,recurringSub)).policy.enabled,true);
+ console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}
