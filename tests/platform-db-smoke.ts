@@ -1,3 +1,4 @@
+import {createPromotion} from '../packages/db/promotions.ts';
 import {saveFundingOffer,prepareFundingPurchase,launchFundingPurchase} from '../packages/db/wholesale-purchases.ts';
 import {approveMigration,processSandboxMigration,rollbackSandboxMigration} from '../packages/db/migration-execution.ts';
 import assert from 'node:assert/strict';
@@ -270,5 +271,11 @@ try{
  const membershipOffer=await saveFundingOffer(a,ms,'membership',30,1000,'GBP');const memberPurchase=await prepareFundingPurchase(maScope,membershipOffer);const memberBeforePurchase=(await q('SELECT paid_through FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,ms])).rows[0].paid_through.getTime();const mpSession=await launchFundingPurchase(maScope,memberPurchase,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+memberPurchase.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
  const mpEvent=signed({...event,id:'evt_member_'+memberPurchase.replaceAll('-',''),data:{object:{...event.data.object,id:mpSession.id,amount_total:1000,payment_intent:'pi_'+memberPurchase.replaceAll('-',''),metadata:{plixfen_checkout:memberPurchase}}}});
  assert.equal((await settleStripeTestWebhook(mpEvent.raw,mpEvent.signature,secret,timestamp)).status,'funding_settled');assert.equal((await settleStripeTestWebhook(mpEvent.raw,mpEvent.signature,secret,timestamp)).status,'funding_duplicate');assert.equal((await q('SELECT paid_through FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,ms])).rows[0].paid_through.getTime(),memberBeforePurchase+30*86400000);
+ await createPromotion(a,{code:'PROMO25',kind:'percent',value:25,currency:'GBP',scope:'both',maxUses:2,perCustomer:1,days:5});
+ const promo=await prepareTestCheckout(secondScope,version,source,'stripe','promo25');assert.equal(promo.amountMinor,450);await cancelUnlaunchedCheckout(secondScope,promo.id);
+ const promoPaid=await prepareTestCheckout(secondScope,version,source,'stripe','PROMO25');assert.equal(promoPaid.amountMinor,450);const discounted=await settleQuote(secondScope,promoPaid);
+ const valueRow=(await q("SELECT s.price_minor,i.paid_minor FROM commercial_subscriptions s JOIN paid_value_intervals i ON (i.organisation_id,i.seller_id,i.subscription_id)=(s.organisation_id,s.seller_id,s.id) WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3",[org,seller,discounted])).rows[0];assert.equal(valueRow.price_minor,'600');assert.equal(valueRow.paid_minor,'450');
+ await assert.rejects(prepareTestExtension(secondScope,discounted,'PROMO25'),/promotion_ineligible/);
+ const normal=await prepareTestExtension(secondScope,discounted);assert.equal(normal.amountMinor,600);await cancelUnlaunchedCheckout(secondScope,normal.id);
  console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}

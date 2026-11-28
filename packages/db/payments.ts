@@ -1,3 +1,4 @@
+import {quotePromotion,reservePromotion} from './promotions.ts';
 import {settleFundingPurchase,expireFundingPurchase} from './wholesale-purchases.ts';
 import {requireCapacity} from './capacity.ts';
 import {randomUUID} from 'node:crypto';
@@ -9,7 +10,7 @@ import {recordStripeTestRefund} from './refunds.ts';
 import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
-export async function prepareTestCheckout(s:Scope,version:string,server:string,method:'stripe'|'paypal'='stripe'){
+export async function prepareTestCheckout(s:Scope,version:string,server:string,method:'stripe'|'paypal'='stripe',promotionCode=''){
  if(!['stripe','paypal'].includes(method))throw Error('checkout_ineligible');
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const membership=await c.query("SELECT l.customer_id FROM customer_user_links l JOIN memberships m USING(organisation_id,seller_id,user_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND m.role='customer'",[s.organisationId,s.sellerId,s.userId]);if(!membership.rowCount)throw Error('not_found');
@@ -18,16 +19,16 @@ export async function prepareTestCheckout(s:Scope,version:string,server:string,m
  if(!product||product.priceMinor<=0||(product.billing==='recurring'&&(method!=='stripe'||data.reseller||product.durationDays>365)))throw Error('checkout_ineligible');
  await requireCapacity(c,s.organisationId,server,s.sellerId,membership.rows[0].customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider=$3 AND test_mode AND status='verified'",[s.organisationId,s.sellerId,method]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
- const customer=membership.rows[0].customer_id,id=randomUUID();
+ const customer=membership.rows[0].customer_id,id=randomUUID();const discount=await quotePromotion(c,s,customer,promotionCode,product.priceMinor,product.currency,'new',product.billing);
  if(product.billing==='recurring'&&(await c.query("SELECT 1 FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND version_id=$4 AND server_id=$5 AND status<>'ended'",[s.organisationId,s.sellerId,customer,version,server])).rowCount)throw Error('checkout_already_pending');
  await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL AND NOT EXISTS(SELECT 1 FROM checkout_funding f WHERE (f.organisation_id,f.seller_id,f.checkout_id)=(checkout_intents.organisation_id,checkout_intents.seller_id,checkout_intents.id))",[s.organisationId,s.sellerId,customer]);
- const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,billing_mode) SELECT $1,$2,$3,$4,$5,v.id,$7,v.provider,$8,$9,$10,$11,now()+interval '30 minutes',v.billing FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$6 ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,customer,merchant.rows[0].id,version,server,product.name,product.priceMinor,product.currency,product.durationDays]);
+ const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,billing_mode,original_price_minor) SELECT $1,$2,$3,$4,$5,v.id,$7,v.provider,$8,$9,$10,$11,now()+interval '30 minutes',v.billing,$12 FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$6 ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,customer,merchant.rows[0].id,version,server,product.name,discount.amount,product.currency,product.durationDays,product.priceMinor]);
  if(!inserted.rowCount)throw Error('checkout_already_pending');
- if(data.reseller)await reserveCheckoutFunding(c,s,id,customer,version,server);
- await c.query('COMMIT');return {id,name:product.name,amountMinor:product.priceMinor,currency:product.currency,account:merchant.rows[0].external_account_id};
+ await reservePromotion(c,s,id,customer,product.priceMinor,discount);if(data.reseller)await reserveCheckoutFunding(c,s,id,customer,version,server);
+ await c.query('COMMIT');return {id,name:product.name,amountMinor:discount.amount,currency:product.currency,account:merchant.rows[0].external_account_id};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
-export async function prepareTestExtension(s:Scope,subscription:string){
+export async function prepareTestExtension(s:Scope,subscription:string,promotionCode=''){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const r=await c.query(`SELECT sub.*,v.name,v.duration_days,v.billing,m.sandbox_only FROM commercial_subscriptions sub
  JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(sub.organisation_id,sub.seller_id,sub.customer_id)
@@ -37,14 +38,14 @@ export async function prepareTestExtension(s:Scope,subscription:string){
  JOIN sellers seller ON (seller.organisation_id,seller.id)=(sub.organisation_id,sub.seller_id)
  WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND sub.id=$3 AND l.user_id=$4 AND mb.role='customer' AND seller.kind IN ('admin','reseller')
  AND sub.state='paid' AND sub.period_end>now() AND v.billing='one_time' AND m.sandbox_only AND sub.price_minor>0 FOR UPDATE OF sub`,[s.organisationId,s.sellerId,subscription,s.userId]);
- if(!r.rowCount)throw Error('extension_ineligible');const sub=r.rows[0];
+ if(!r.rowCount)throw Error('extension_ineligible');const sub=r.rows[0];const originalPrice=Number(sub.price_minor),discount=await quotePromotion(c,s,sub.customer_id,promotionCode,originalPrice,sub.currency,'extension','one_time');
  if((await c.query("SELECT 1 FROM migration_executions WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state NOT IN ('completed','rolled_back')",[s.organisationId,s.sellerId,subscription])).rowCount)throw Error('extension_ineligible');
  const scheduled=await c.query("SELECT 1 FROM scheduled_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,subscription]);if(scheduled.rowCount)throw Error('scheduled_change_pending');
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const id=randomUUID();
- const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,extension_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13) ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,sub.customer_id,merchant.rows[0].id,sub.version_id,sub.server_id,sub.provider,sub.name+' — extension',sub.price_minor,sub.currency,sub.duration_days,subscription]);
- if(!inserted.rowCount)throw Error('checkout_already_pending');await reserveCheckoutFunding(c,s,id,sub.customer_id,sub.version_id,sub.server_id);await c.query('COMMIT');return {id,name:sub.name,amountMinor:Number(sub.price_minor),currency:sub.currency,account:merchant.rows[0].external_account_id};
+ const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,extension_of,original_price_minor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13,$14) ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,sub.customer_id,merchant.rows[0].id,sub.version_id,sub.server_id,sub.provider,sub.name+' — extension',discount.amount,sub.currency,sub.duration_days,subscription,originalPrice]);
+ if(!inserted.rowCount)throw Error('checkout_already_pending');await reservePromotion(c,s,id,sub.customer_id,originalPrice,discount);await reserveCheckoutFunding(c,s,id,sub.customer_id,sub.version_id,sub.server_id);await c.query('COMMIT');return {id,name:sub.name,amountMinor:discount.amount,currency:sub.currency,account:merchant.rows[0].external_account_id};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function openTestCheckout(s:Scope,id:string,config:{key:string;publicOrigin:string},fetcher:typeof fetch=fetch){
@@ -94,8 +95,8 @@ export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:
  const extended=await c.query("UPDATE commercial_subscriptions SET state='paid',period_end=greatest(period_end,now())+($4::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 RETURNING period_end",[...scope,sub,q.duration_days]);
  await c.query("INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6::timestamptz-($7::integer*interval '1 day'),$6,$8,$9)",[...scope,randomUUID(),sub,payment,extended.rows[0].period_end,q.duration_days,q.price_minor,q.currency]);
  }else{
- await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,'paid',now(),now()+($8::integer*interval '1 day'),$9,$10)",[...scope,sub,q.customer_id,q.version_id,q.provider,q.server_id,q.duration_days,q.price_minor,q.currency]);
- await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) SELECT $1,$2,$3,id,$4,period_start,period_end,price_minor,currency FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$5',[...scope,randomUUID(),payment,sub]);}
+ await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,'paid',now(),now()+($8::integer*interval '1 day'),$9,$10)",[...scope,sub,q.customer_id,q.version_id,q.provider,q.server_id,q.duration_days,q.original_price_minor??q.price_minor,q.currency]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) SELECT $1,$2,$3,id,$4,period_start,period_end,$6,currency FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$5',[...scope,randomUUID(),payment,sub,q.price_minor]);}
  await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
  await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,job,'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
  await c.query('COMMIT');return {status:'settled',subscriptionId:sub} as const;
