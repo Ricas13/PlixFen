@@ -52,12 +52,12 @@ export async function reserveProportionalUpgrade(c:PoolClient,s:Scope,id:string,
  // For credits, restrict to a single purchased interval until all multi-rate
  // and additive credit intervals have explicit per-period allocation.
  if(segments.length!==1)throw Error('change_requires_review');
- const seg=segments[0],funding=await c.query("SELECT f.rate_version_id,f.units,r.pricing FROM payment_transactions p JOIN checkout_funding f ON (f.organisation_id,f.seller_id,f.checkout_id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN wholesale_rate_versions r ON (r.organisation_id,r.seller_id,r.id)=(f.organisation_id,f.seller_id,f.rate_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.id=$3 AND f.state='captured' AND f.mode='credits' AND r.server_id=$4",[...scope,seg.payment_id,sub.server_id]);if(!funding.rowCount)throw Error('change_requires_review');
+ const seg=segments[0],funding=await c.query("SELECT f.rate_version_id,f.units,r.pricing FROM payment_transactions p JOIN checkout_funding f ON (f.organisation_id,f.seller_id,f.checkout_id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN wholesale_rate_versions r ON (r.organisation_id,r.seller_id,r.id)=(f.organisation_id,f.seller_id,f.rate_version_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.id=$3 AND f.state='captured' AND f.mode='credits' AND r.server_id=$4",[...scope,seg.payment_id,sub.server_id]);if(!funding.rowCount)throw Error('change_requires_review');
  const f=funding.rows[0],prior=quoteWholesale(f.pricing,sub.streams,sub.groups,sub.duration_days),target=quoteWholesale(f.pricing,next.streams,next.libraryGroups,next.durationDays);
  if(prior!==BigInt(f.units)||target<prior)throw Error('change_requires_review');
  const start=new Date(seg.starts_at).getTime(),end=new Date(seg.ends_at).getTime(),remaining=BigInt(end-at),duration=BigInt(end-start);
  if(remaining<=0n||duration<=0n||remaining>duration)throw Error('change_requires_review');
  const units=((target-prior)*remaining+duration-1n)/duration;
  const w=await c.query('SELECT balance_units,reserved_units FROM credit_wallets WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE',scope);if(!w.rowCount||BigInt(w.rows[0].balance_units)-BigInt(w.rows[0].reserved_units)<units)throw Error('insufficient_credits');
- await c.query("INSERT INTO checkout_funding VALUES($1,$2,$3,'credits',$4,$5,'reserved',now())",[...scope,id,f.rate_id,units.toString()]);await c.query('UPDATE credit_wallets SET reserved_units=reserved_units+$3 WHERE organisation_id=$1 AND seller_id=$2',[...scope,units.toString()]);
+ await c.query("INSERT INTO checkout_funding VALUES($1,$2,$3,'credits',$4,$5,'reserved',now())",[...scope,id,f.rate_version_id,units.toString()]);await c.query('UPDATE credit_wallets SET reserved_units=reserved_units+$3 WHERE organisation_id=$1 AND seller_id=$2',[...scope,units.toString()]);
 }

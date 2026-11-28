@@ -30,11 +30,11 @@ export async function applyVerifiedPolicy(c:Config,id:string,desired:DesiredPoli
  }else{
   // Emby uses a full policy replacement. Preserve unrelated fields and refuse
   // administrator accounts rather than changing their role.
-  await request(c,endpoint(c,id)+'/Policy','POST',{...before.body,IsDisabled:!desired.enabled,EnableAllFolders:false,EnabledFolders:[...desired.libraryIds],SimultaneousStreamLimit:desired.streams,EnableContentDeletion:false,EnableContentDownloading:false,EnableLiveTvManagement:false,EnablePublicSharing:false},fetcher);
+  await request(c,endpoint(c,id)+'/Policy','POST',{...before.body,IsDisabled:!desired.enabled,EnableAllFolders:false,EnabledFolders:[...desired.libraryIds],SimultaneousStreamLimit:desired.streams,EnableMediaPlayback:desired.enabled,EnableContentDeletion:false,EnableContentDownloading:false,EnableLiveTvManagement:false,EnableLiveTvAccess:false,EnableRemoteControlOfOtherUsers:false,EnableSharedDeviceControl:false,EnableAllChannels:false,EnabledChannels:[],EnablePublicSharing:false},fetcher);
  }
  const after=(await snapshot(c,id,fetcher)).body;
  const observed=c.provider==='silo'?{enabled:after.enabled,streams:after.max_streams,libraryIds:ids(after.library_ids)}:{enabled:after.IsDisabled===false,streams:after.SimultaneousStreamLimit,libraryIds:ids(after.EnabledFolders)};
- if(observed.enabled!==desired.enabled||observed.streams!==desired.streams||!equal(observed.libraryIds,desired.libraryIds)||(c.provider==='emby'&&after.EnableAllFolders!==false))throw Error('policy_not_converged');
+ if(observed.enabled!==desired.enabled||observed.streams!==desired.streams||!equal(observed.libraryIds,desired.libraryIds)||(c.provider==='emby'&&(after.EnableAllFolders!==false||after.EnableMediaPlayback!==desired.enabled||after.EnableContentDeletion!==false||after.EnableContentDownloading!==false||after.EnableLiveTvAccess!==false||after.EnableRemoteControlOfOtherUsers!==false||after.EnableAllChannels!==false||ids(after.EnabledChannels).length!==0)))throw Error('policy_not_converged');
  return {enabled:desired.enabled,streams:desired.streams,libraryIds:[...observed.libraryIds]};
 }
 export async function applyJellyfinLibraryPolicy(c:Config,id:string,desired:DesiredPolicy,fetcher:typeof fetch=fetch){
