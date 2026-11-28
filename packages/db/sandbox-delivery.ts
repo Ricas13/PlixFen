@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {pool} from './connection.ts';
 import {resolveDesiredAccess} from './operations.ts';
 import {baseUrl,decryptCredential,encryptCredential} from '../domain/media-discovery.ts';
-import {createRestrictedSiloIdentity,applyVerifiedPolicy} from '../domain/provider-policy.ts';
+import {createRestrictedSiloIdentity,createRestrictedJellyfinIdentity,applyJellyfinLibraryPolicy,enforceJellyfinStreams,applyVerifiedPolicy} from '../domain/provider-policy.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 const context=(org:string,seller:string,id:string)=>'sandbox-password:'+org+':'+seller+':'+id;
 const key=()=>process.env.MEDIA_ENCRYPTION_KEY??'';
@@ -21,9 +21,9 @@ export async function reconcileSandboxSilo(org:string,seller:string,id:string,fe
  JOIN media_servers m ON (m.organisation_id,m.id)=(s.organisation_id,s.server_id)
  WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3 AND EXISTS(SELECT 1 FROM checkout_intents q JOIN merchant_accounts a ON (a.organisation_id,a.seller_id,a.id)=(q.organisation_id,q.seller_id,q.merchant_id) WHERE (q.organisation_id,q.seller_id,q.subscription_id)=(s.organisation_id,s.seller_id,s.id) AND q.state='settled' AND a.test_mode)`,[org,seller,id]);
  if(r.rowCount!==1)return {state:desired.state};const target=r.rows[0];
- if(!target.sandbox_only||target.provider!=='silo'||!target.base_url||!target.encrypted_api_key||!target.customer_url)return state(org,seller,id,'blocked_configuration');
+ if(!target.sandbox_only||!['silo','jellyfin'].includes(target.provider)||!target.base_url||!target.encrypted_api_key||!target.customer_url)return state(org,seller,id,'blocked_configuration');
  const allowed=origins('MEDIA_SANDBOX_ORIGINS').filter(o=>origins('MEDIA_ALLOWED_ORIGINS').includes(o));try{baseUrl(target.base_url,allowed);}catch{return state(org,seller,id,'blocked_configuration');}
- const cfg={provider:'silo' as const,url:target.base_url as string,apiKey:decryptCredential(target.encrypted_api_key,key(),org+':'+target.server_id),allowedOrigins:allowed,expectedUsername:'plixfen_'+id.replaceAll('-','')};
+ const cfg={provider:target.provider as 'silo'|'jellyfin',url:target.base_url as string,apiKey:decryptCredential(target.encrypted_api_key,key(),org+':'+target.server_id),allowedOrigins:allowed,expectedUsername:'plixfen_'+id.replaceAll('-','')};
  const scope=[org,seller,id];
  let assignment=(await pool.query('SELECT * FROM sandbox_assignments WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',scope)).rows[0];
  if(assignment&&assignment.server_id!==target.server_id)return state(org,seller,id,'needs_review');
@@ -41,7 +41,7 @@ export async function reconcileSandboxSilo(org:string,seller:string,id:string,fe
   if(!allowEnable)return state(org,seller,id,'blocked_certification');
   const claimed=await pool.query("UPDATE sandbox_assignments SET state='creating',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='pending' RETURNING password_box",scope);if(!claimed.rowCount)return state(org,seller,id,'needs_review');
   try{
-   const externalId=await createRestrictedSiloIdentity(cfg,{username:cfg.expectedUsername,email:target.email,password:decryptCredential(claimed.rows[0].password_box,key(),context(org,seller,id))},fetcher);
+   const input={username:cfg.expectedUsername,email:target.email,password:decryptCredential(claimed.rows[0].password_box,key(),context(org,seller,id))};const externalId=cfg.provider==='jellyfin'?await createRestrictedJellyfinIdentity(cfg,input,fetcher):await createRestrictedSiloIdentity(cfg,input,fetcher);
    await pool.query("UPDATE sandbox_assignments SET external_user_id=$4,state='staged',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='creating'",[...scope,externalId]);
    assignment={...assignment,external_user_id:externalId,state:'staged'};
   }catch{await pool.query("UPDATE sandbox_assignments SET state='needs_review',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope);return state(org,seller,id,'needs_review');}
@@ -53,7 +53,8 @@ export async function reconcileSandboxSilo(org:string,seller:string,id:string,fe
   const current=await pool.query('SELECT available,stream_limit_verified,last_discovery_at,sandbox_only,encrypted_api_key FROM media_servers WHERE organisation_id=$1 AND id=$2',[org,target.server_id]);
   const live=current.rows[0];if(!live||live.encrypted_api_key!==target.encrypted_api_key||!live.sandbox_only)return state(org,seller,id,'needs_review');
   const enable=Boolean(live.available&&live.stream_limit_verified&&live.last_discovery_at&&Date.now()-new Date(live.last_discovery_at).getTime()<86400000&&fresh.policy.enabled&&!fresh.policy.missing.length);
-  const observed=await applyVerifiedPolicy(cfg,assignment.external_user_id,{enabled:enable,streams:fresh.policy.streams,libraryIds:enable?fresh.policy.libraryIds:[]},fetcher);
+  const wanted={enabled:enable,streams:fresh.policy.streams,libraryIds:enable?fresh.policy.libraryIds:[]};const observed=cfg.provider==='jellyfin'?await applyJellyfinLibraryPolicy(cfg,assignment.external_user_id,wanted,fetcher):await applyVerifiedPolicy(cfg,assignment.external_user_id,wanted,fetcher);
+ if(cfg.provider==='jellyfin')await enforceJellyfinStreams(cfg,assignment.external_user_id,enable?fresh.policy.streams:0,fetcher);
   const delivery=enable?'verified':'suspended';
   await pool.query('UPDATE sandbox_assignments SET state=$4,observed_policy=$5,updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[...scope,delivery,JSON.stringify(observed)]);
   return state(org,seller,id,delivery);

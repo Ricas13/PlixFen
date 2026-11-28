@@ -13,7 +13,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Silo guarded policy and restricted account creation primitives; Emby policy write/readback primitives
 - [ ] Live provider discovery and playback enforcement certification; remaining provisioning adapters
 - [x] Opt-in test-only Silo account creation, guarded reconciliation, readback, suspension and one-time temporary credentials (mock integration, not live certification)
-- [ ] Production provider-specific policy enforcement, remaining account provisioning adapters and live reconciliation
+- [x] Jellyfin test-only account creation, restrictive library policy and playback-session watchdog with readback; expiring sandbox test attestations for Silo/Jellyfin
+- [ ] Production provider-specific policy enforcement (Jellyfin watchdog is client-dependent, not a hard admission limit), remaining account provisioning adapters and live reconciliation
 - [x] Customer/reseller one-time account invitations and scoped read-only portals
 - [x] Admin resource-grant management for reseller servers and libraries
 - [x] Public storefront and publication gate, without checkout
