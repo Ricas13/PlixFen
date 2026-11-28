@@ -9,7 +9,9 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Paid-value arithmetic, upgrade/downgrade timing, membership count tests
 - [x] Jellyfin/Emby read-only discovery implementation, encrypted credentials and explicit library mapping (mock tests; live verification pending)
 - [x] Administrative customer records and pending reseller agreements
-- [ ] Live provider discovery validation and Plex/Silo adapters
+- [x] Silo and Plex read-only discovery adapters (mock-tested, not certified)
+- [x] Silo guarded policy and restricted account creation primitives; Emby policy write/readback primitives
+- [ ] Live provider discovery and playback enforcement certification; remaining provisioning adapters
 - [ ] Provider-specific policy enforcement, account provisioning and reconciliation
 - [x] Customer/reseller one-time account invitations and scoped read-only portals
 - [x] Admin resource-grant management for reseller servers and libraries
