@@ -7,7 +7,9 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Tenant-scoped commerce tables and transactional credit ledger
 - [x] Durable job primitives with lease fencing
 - [x] Paid-value arithmetic, upgrade/downgrade timing, membership count tests
-- [ ] Live provider connection and discovery
+- [x] Jellyfin/Emby read-only discovery implementation, encrypted credentials and explicit library mapping (mock tests; live verification pending)
+- [x] Administrative customer records and pending reseller agreements
+- [ ] Live provider discovery validation and Plex/Silo adapters
 - [ ] Provider-specific policy enforcement, account provisioning and reconciliation
 - [ ] Customer authentication and public storefront with verified eligibility
 - [ ] Reseller authentication, onboarding, grants, membership billing
