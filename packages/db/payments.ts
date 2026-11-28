@@ -2,28 +2,30 @@ import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseStripeTestExpiry,parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
+import {reserveCheckoutFunding,finalizeCheckoutFunding} from './checkout-funding.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 async function requireCapacity(c:PoolClient,org:string,server:string,seller:string,customer:string){
  const target=await c.query('SELECT max_active_customers FROM media_servers WHERE organisation_id=$1 AND id=$2 AND sandbox_only FOR UPDATE',[org,server]);
  if(!target.rowCount||target.rows[0].max_active_customers===null)throw Error('capacity_not_configured');
  // No local expiry is assumed for a Stripe checkout whose creation may have started.
- await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND server_id=$2 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL",[org,server]);
+ await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND server_id=$2 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL AND NOT EXISTS(SELECT 1 FROM checkout_funding f WHERE (f.organisation_id,f.seller_id,f.checkout_id)=(checkout_intents.organisation_id,checkout_intents.seller_id,checkout_intents.id))",[org,server]);
  const rows=await c.query(`WITH occupants AS (SELECT seller_id,customer_id FROM commercial_subscriptions WHERE organisation_id=$1 AND server_id=$2 AND state='paid' AND period_end>now() UNION SELECT seller_id,customer_id FROM checkout_intents WHERE organisation_id=$1 AND server_id=$2 AND state='pending') SELECT count(*) AS total,coalesce(bool_or(seller_id=$3 AND customer_id=$4),false) AS already_present FROM occupants`,[org,server,seller,customer]);
  if(!rows.rows[0].already_present&&Number(rows.rows[0].total)>=target.rows[0].max_active_customers)throw Error('server_capacity_exhausted');
 }
 export async function prepareTestCheckout(s:Scope,version:string,server:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const membership=await c.query("SELECT l.customer_id FROM customer_user_links l JOIN memberships m USING(organisation_id,seller_id,user_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND m.role='customer'",[s.organisationId,s.sellerId,s.userId]);if(!membership.rowCount)throw Error('not_found');
- const data=await catalogue(c,s);if(data.reseller)throw Error('reseller_settlement_not_enabled');
+ const data=await catalogue(c,s);
  const product=Object.values(build(s,data)).flat().find(p=>p.id===version&&p.locations.some(l=>l.serverId===server));
  if(!product||product.billing!=='one_time'||product.priceMinor<=0)throw Error('checkout_ineligible');
  await requireCapacity(c,s.organisationId,server,s.sellerId,membership.rows[0].customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const customer=membership.rows[0].customer_id,id=randomUUID();
- await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL",[s.organisationId,s.sellerId,customer]);
+ await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL AND NOT EXISTS(SELECT 1 FROM checkout_funding f WHERE (f.organisation_id,f.seller_id,f.checkout_id)=(checkout_intents.organisation_id,checkout_intents.seller_id,checkout_intents.id))",[s.organisationId,s.sellerId,customer]);
  const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at) SELECT $1,$2,$3,$4,$5,v.id,$7,v.provider,$8,$9,$10,$11,now()+interval '30 minutes' FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$6 ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,customer,merchant.rows[0].id,version,server,product.name,product.priceMinor,product.currency,product.durationDays]);
  if(!inserted.rowCount)throw Error('checkout_already_pending');
+ if(data.reseller)await reserveCheckoutFunding(c,s,id,customer,version,server);
  await c.query('COMMIT');return {id,name:product.name,amountMinor:product.priceMinor,currency:product.currency,account:merchant.rows[0].external_account_id};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
@@ -35,14 +37,14 @@ export async function prepareTestExtension(s:Scope,subscription:string){
  JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(sub.organisation_id,sub.seller_id,sub.version_id)
  JOIN media_servers m ON (m.organisation_id,m.id)=(sub.organisation_id,sub.server_id)
  JOIN sellers seller ON (seller.organisation_id,seller.id)=(sub.organisation_id,sub.seller_id)
- WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND sub.id=$3 AND l.user_id=$4 AND mb.role='customer' AND seller.kind='admin'
+ WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND sub.id=$3 AND l.user_id=$4 AND mb.role='customer' AND seller.kind IN ('admin','reseller')
  AND sub.state='paid' AND sub.period_end>now() AND v.billing='one_time' AND m.sandbox_only AND sub.price_minor>0 FOR UPDATE OF sub`,[s.organisationId,s.sellerId,subscription,s.userId]);
  if(!r.rowCount)throw Error('extension_ineligible');const sub=r.rows[0];
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const id=randomUUID();
  const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,extension_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13) ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,sub.customer_id,merchant.rows[0].id,sub.version_id,sub.server_id,sub.provider,sub.name+' — extension',sub.price_minor,sub.currency,sub.duration_days,subscription]);
- if(!inserted.rowCount)throw Error('checkout_already_pending');await c.query('COMMIT');return {id,name:sub.name,amountMinor:Number(sub.price_minor),currency:sub.currency,account:merchant.rows[0].external_account_id};
+ if(!inserted.rowCount)throw Error('checkout_already_pending');await reserveCheckoutFunding(c,s,id,sub.customer_id,sub.version_id,sub.server_id);await c.query('COMMIT');return {id,name:sub.name,amountMinor:Number(sub.price_minor),currency:sub.currency,account:merchant.rows[0].external_account_id};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function openTestCheckout(s:Scope,id:string,config:{key:string;publicOrigin:string},fetcher:typeof fetch=fetch){
@@ -58,8 +60,11 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  if(expiry){
  // Only a signed terminal unpaid event, tied to this merchant and session,
  // can release a launched checkout. Never release a settled purchase.
- const result=await pool.query(`UPDATE checkout_intents q SET state='expired' FROM merchant_accounts m WHERE (m.organisation_id,m.seller_id,m.id)=(q.organisation_id,q.seller_id,q.merchant_id) AND m.provider='stripe' AND m.test_mode AND m.external_account_id=$1 AND q.id=$2 AND q.external_session_id=$3 AND q.state='pending'`,[expiry.account,expiry.checkoutId,expiry.sessionId]);
- return {status:result.rowCount?'expired':'ignored'} as const;
+ const c=await pool.connect();try{await c.query('BEGIN');
+ const result=await c.query(`UPDATE checkout_intents q SET state='expired' FROM merchant_accounts m WHERE (m.organisation_id,m.seller_id,m.id)=(q.organisation_id,q.seller_id,q.merchant_id) AND m.provider='stripe' AND m.test_mode AND m.external_account_id=$1 AND q.id=$2 AND q.external_session_id=$3 AND q.state='pending' RETURNING q.organisation_id,q.seller_id,q.id`,[expiry.account,expiry.checkoutId,expiry.sessionId]);
+ if(result.rowCount){const q=result.rows[0];await finalizeCheckoutFunding(c,q.organisation_id,q.seller_id,q.id,'release');}
+ await c.query('COMMIT');return {status:result.rowCount?'expired':'ignored'} as const;
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  }
  const evidence=parseStripeSettlement(raw,signature,secret,nowSeconds);if(!evidence)return {status:'ignored'} as const;
  const c=await pool.connect();try{await c.query('BEGIN');
@@ -70,6 +75,7 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  const existing=await c.query('SELECT external_payment_id FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3',[...scope,q.id]);
  if(existing.rowCount){if(existing.rows[0].external_payment_id!==evidence.paymentId||q.state!=='settled')throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
  if(q.state!=='pending')throw Error('settlement_requires_review');
+ await finalizeCheckoutFunding(c,m.organisation_id,m.seller_id,q.id,'capture');
  const payment=randomUUID(),sub=q.extension_of??randomUUID(),job=randomUUID();
  const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind]);if(!event.rowCount)throw Error('settlement_event_conflict');
  await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,m.id,q.id,evidence.paymentId,q.price_minor,q.currency]);
@@ -89,7 +95,7 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
 
 export async function configureStripeTestMerchant(scope:Scope,account:string,key:string,fetcher:typeof fetch=fetch){
  const verified=await verifyStripeTestMerchant(key,account,fetcher);const c=await pool.connect();try{await c.query('BEGIN');
- const actor=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[scope.organisationId,scope.sellerId,scope.userId]);if(!actor.rowCount)throw Error('merchant_not_verified');
+ const actor=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role IN ('admin','reseller')",[scope.organisationId,scope.sellerId,scope.userId]);if(!actor.rowCount)throw Error('merchant_not_verified');
  const current=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode FOR UPDATE",[scope.organisationId,scope.sellerId]);
  if(current.rowCount&&current.rows[0].external_account_id!==verified.id)throw Error('merchant_conflict');
  const id=current.rows[0]?.id??randomUUID();
@@ -103,6 +109,7 @@ export async function customerPendingCheckouts(s:Scope){
  return r.rows.map(x=>({id:String(x.id),name:String(x.name),amountMinor:Number(x.price_minor),currency:String(x.currency),canResume:new Date(x.expires_at).getTime()>Date.now(),launched:Boolean(x.launch_started_at)}));
 }
 export async function cancelUnlaunchedCheckout(s:Scope,id:string){
- const r=await pool.query(`UPDATE checkout_intents q SET state='expired' FROM customer_user_links l WHERE (q.organisation_id,q.seller_id,q.customer_id)=(l.organisation_id,l.seller_id,l.customer_id) AND q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.id=$4 AND q.state='pending' AND q.launch_started_at IS NULL`,[s.organisationId,s.sellerId,s.userId,id]);
- if(!r.rowCount)throw Error('checkout_not_cancellable');
+ const c=await pool.connect();try{await c.query('BEGIN');const r=await c.query(`UPDATE checkout_intents q SET state='expired' FROM customer_user_links l WHERE (q.organisation_id,q.seller_id,q.customer_id)=(l.organisation_id,l.seller_id,l.customer_id) AND q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.id=$4 AND q.state='pending' AND q.launch_started_at IS NULL`,[s.organisationId,s.sellerId,s.userId,id]);
+ if(!r.rowCount)throw Error('checkout_not_cancellable');await finalizeCheckoutFunding(c,s.organisationId,s.sellerId,id,'release');await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }

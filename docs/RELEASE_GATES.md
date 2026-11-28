@@ -29,7 +29,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [ ] Live checkout, recurring renewal, cancellation and plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
-- [ ] Checkout wiring of credit reservations, financial reconciliation and refunds
+- [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry
+- [ ] Production financial reconciliation, refunds and paid upgrades
 - [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
 - [x] Docker operations worker for expiry, discovery refresh and desired-state updates
