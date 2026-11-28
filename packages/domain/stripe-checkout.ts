@@ -19,11 +19,13 @@ export function parseStripeSettlement(raw:Buffer,header:string,secret:string,now
  if(session.mode!=='payment'||session.livemode!==false||!Number.isSafeInteger(session.amount_total)||Number(session.amount_total)<=0)throw new Error('invalid_stripe_event');
  return {eventId:field(event.id,/^evt_[a-zA-Z0-9_]+$/),kind:String(event.type),account:field(event.account,/^acct_[a-zA-Z0-9]+$/),checkoutId:field(record(session.metadata).plixfen_checkout,/^[a-f0-9-]{36}$/i),sessionId:field(session.id,/^cs_test_[a-zA-Z0-9_]+$/),paymentId:field(session.payment_intent,/^pi_[a-zA-Z0-9_]+$/),amountMinor:Number(session.amount_total),currency:field(session.currency,/^(gbp|usd|eur)$/).toUpperCase(),testMode:true};
 }
-export async function createStripeTestCheckout(input:{key:string;account:string;checkoutId:string;name:string;amountMinor:number;currency:string;publicOrigin:string},fetcher:typeof fetch=fetch){
+export async function createStripeTestCheckout(input:{key:string;account:string;checkoutId:string;name:string;amountMinor:number;currency:string;publicOrigin:string;billing?:'one_time'|'recurring';durationDays?:number},fetcher:typeof fetch=fetch){
  if(!/^(sk|rk)_test_/.test(input.key)||!/^acct_[a-zA-Z0-9]+$/.test(input.account)||!Number.isSafeInteger(input.amountMinor)||input.amountMinor<=0||!['GBP','USD','EUR'].includes(input.currency))throw new Error('invalid_test_checkout');
  const origin=new URL(input.publicOrigin);if(origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash||(origin.protocol!=='https:'&&!(origin.protocol==='http:'&&['localhost','127.0.0.1'].includes(origin.hostname))))throw new Error('invalid_public_origin');
- const body=new URLSearchParams({mode:'payment',success_url:origin.origin+'/shop/payment-return',cancel_url:origin.origin+'/shop/payment-return',client_reference_id:input.checkoutId,'metadata[plixfen_checkout]':input.checkoutId,'line_items[0][quantity]':'1','line_items[0][price_data][currency]':input.currency.toLowerCase(),'line_items[0][price_data][unit_amount]':String(input.amountMinor),'line_items[0][price_data][product_data][name]':input.name});
- const res=await fetcher('https://api.stripe.com/v1/checkout/sessions',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+input.key,'Stripe-Account':input.account,'Idempotency-Key':'plixfen-checkout-'+input.checkoutId,'Content-Type':'application/x-www-form-urlencoded'},body,signal:AbortSignal.timeout(15000)});
+ const recurring=input.billing==='recurring';if(recurring&&(!Number.isSafeInteger(input.durationDays)||input.durationDays!<1||input.durationDays!>365))throw Error('invalid_test_checkout');
+ const body=new URLSearchParams({mode:recurring?'subscription':'payment',success_url:origin.origin+'/shop/payment-return',cancel_url:origin.origin+'/shop/payment-return',client_reference_id:input.checkoutId,'metadata[plixfen_checkout]':input.checkoutId,'line_items[0][quantity]':'1','line_items[0][price_data][currency]':input.currency.toLowerCase(),'line_items[0][price_data][unit_amount]':String(input.amountMinor),'line_items[0][price_data][product_data][name]':input.name});
+ if(recurring){body.set('line_items[0][price_data][recurring][interval]','day');body.set('line_items[0][price_data][recurring][interval_count]',String(input.durationDays));body.set('subscription_data[metadata][plixfen_checkout]',input.checkoutId);body.set('payment_method_types[0]','card');}
+ const res=await fetcher('https://api.stripe.com/v1/checkout/sessions',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+input.key,'Stripe-Account':input.account,'Stripe-Version':'2024-10-28.acacia','Idempotency-Key':'plixfen-checkout-'+input.checkoutId,'Content-Type':'application/x-www-form-urlencoded'},body,signal:AbortSignal.timeout(15000)});
  if(!res.ok)throw new Error('stripe_checkout_failed');const result=record(await res.json());const id=field(result.id,/^cs_test_[a-zA-Z0-9_]+$/);const url=new URL(field(result.url,/^https:\/\/[^\s]+$/));if(url.origin!=='https://checkout.stripe.com'||result.livemode!==false)throw new Error('invalid_stripe_checkout');return {id,url:url.toString()};
 }
 
@@ -39,7 +41,7 @@ export function parseStripeTestExpiry(raw:Buffer,header:string,secret:string,now
  if(event.livemode!==false)throw Error('live_payments_disabled');
  if(event.type!=='checkout.session.expired')return null;
  const session=record(record(event.data).object);
- if(session.mode!=='payment'||session.livemode!==false||session.status!=='expired'||session.payment_status!=='unpaid')throw Error('invalid_stripe_event');
+ if(!['payment','subscription'].includes(String(session.mode))||session.livemode!==false||session.status!=='expired'||session.payment_status!=='unpaid')throw Error('invalid_stripe_event');
  return {account:field(event.account,/^acct_[a-zA-Z0-9]+$/),checkoutId:field(record(session.metadata).plixfen_checkout,/^[a-f0-9-]{36}$/i),sessionId:field(session.id,/^cs_test_[a-zA-Z0-9_]+$/)};
 }
 

@@ -1,0 +1,53 @@
+import {randomUUID} from 'node:crypto';
+import {pool} from './connection.ts';
+import {parseRecurringEvent,cancelStripeRecurring} from '../domain/stripe-recurring.ts';
+type Scope={organisationId:string;sellerId:string;userId:string};
+export async function handleStripeRecurringEvent(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
+ const e=parseRecurringEvent(raw,signature,secret,nowSeconds);if(!e)return null;const c=await pool.connect();try{await c.query('BEGIN');
+ const m=await c.query("SELECT * FROM merchant_accounts WHERE provider='stripe' AND external_account_id=$1 AND test_mode AND status='verified'",[e.account]);if(m.rowCount!==1)throw Error('merchant_not_configured');
+ const merchant=m.rows[0],scope=[merchant.organisation_id,merchant.seller_id];
+ const checkout=await c.query("SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND merchant_id=$4 AND billing_mode='recurring' FOR UPDATE",[...scope,e.checkoutId,merchant.id]);if(!checkout.rowCount)throw Error('checkout_not_found');const q=checkout.rows[0];
+ const found=await c.query('SELECT * FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3 FOR UPDATE',[...scope,q.id]);let contract=found.rows[0];
+ if(e.kind==='bind'){
+ if(q.external_session_id!==e.sessionId||!['pending','settled'].includes(q.state))throw Error('settlement_mismatch');
+ if(contract&&contract.external_subscription_id!==e.externalSubscriptionId)throw Error('settlement_conflict');
+ if(!contract){const seller=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",scope);if(!seller.rowCount)throw Error('recurring_not_supported');
+ await c.query("INSERT INTO recurring_contracts(organisation_id,seller_id,id,merchant_id,checkout_id,customer_id,version_id,server_id,provider,external_subscription_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_payment')",[...scope,randomUUID(),merchant.id,q.id,q.customer_id,q.version_id,q.server_id,q.provider,e.externalSubscriptionId]);}
+ await c.query('COMMIT');return {status:'recurring_bound'} as const;
+ }
+ if(!contract||contract.external_subscription_id!==e.externalSubscriptionId)throw Error('recurring_binding_pending');
+ if(e.kind==='ended'){
+ await c.query("UPDATE recurring_contracts SET status='ended',cancel_at_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id]);
+ if(contract.subscription_id)await c.query("UPDATE commercial_subscriptions SET cancel_at_period_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.subscription_id]);
+ else await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending'",[...scope,q.id]);
+ await c.query('COMMIT');return {status:'recurring_ended'} as const;
+ }
+ if(Number(q.price_minor)!==e.amountMinor||q.currency!==e.currency||e.end-e.start!==Number(q.duration_days)*86400)throw Error('settlement_mismatch');
+ const prior=await c.query('SELECT r.*,p.external_payment_id FROM recurring_invoice_receipts r JOIN payment_transactions p ON (p.organisation_id,p.seller_id,p.id)=(r.organisation_id,r.seller_id,r.payment_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.merchant_id=$3 AND r.external_invoice_id=$4',[...scope,merchant.id,e.invoiceId]);
+ if(prior.rowCount){if(prior.rows[0].external_payment_id!==e.paymentId||prior.rows[0].contract_id!==contract.id)throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:contract.subscription_id as string} as const;}
+ if(contract.status==='ended')throw Error('recurring_requires_review');
+ const start=new Date(e.start*1000),end=new Date(e.end*1000),sub=contract.subscription_id??randomUUID(),payment=randomUUID(),purchase=contract.subscription_id?randomUUID():q.id;
+ if(contract.subscription_id){
+ const current=await c.query('SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[...scope,sub]);const s=current.rows[0];if(!s||s.version_id!==q.version_id||s.server_id!==q.server_id||new Date(s.period_end).getTime()!==start.getTime()||!['paid','expired'].includes(s.state))throw Error('recurring_requires_review');
+ await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,state,expires_at,subscription_id,billing_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'settled',now(),$13,'recurring')",[...scope,purchase,q.customer_id,merchant.id,q.version_id,q.server_id,q.provider,q.name+' — renewal',q.price_minor,q.currency,q.duration_days,sub]);
+ await c.query("UPDATE commercial_subscriptions SET period_end=$4,state=CASE WHEN $4::timestamptz>now() THEN 'paid' ELSE 'expired' END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,sub,end]);
+ }else{
+ if(q.state!=='pending')throw Error('recurring_requires_review');
+ await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $9::timestamptz>now() THEN 'paid' ELSE 'expired' END,$8,$9,$10,$11)",[...scope,sub,q.customer_id,q.version_id,q.provider,q.server_id,start,end,q.price_minor,q.currency]);
+ await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
+ }
+ const ev=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,'invoice.paid') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,e.account,e.eventId]);if(!ev.rowCount)throw Error('settlement_event_conflict');
+ await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,merchant.id,purchase,e.paymentId,q.price_minor,q.currency]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,start,end,q.price_minor,q.currency]);
+ await c.query('INSERT INTO recurring_invoice_receipts VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,merchant.id,e.invoiceId,contract.id,payment,start,end]);
+ await c.query("UPDATE recurring_contracts SET subscription_id=$4,status='active' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id,sub]);
+ await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,randomUUID(),'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
+ await c.query('COMMIT');return {status:'settled',subscriptionId:sub as string} as const;
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+export async function customerRecurringContracts(s:Scope){const r=await pool.query(`SELECT r.id,r.status,r.cancel_at_end,v.name FROM recurring_contracts r JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(r.organisation_id,r.seller_id,r.customer_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(r.organisation_id,r.seller_id,r.version_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND l.user_id=$3`,[s.organisationId,s.sellerId,s.userId]);return r.rows.map(x=>({id:String(x.id),status:String(x.status),cancelAtEnd:Boolean(x.cancel_at_end),name:String(x.name)}));}
+export async function requestRecurringCancellation(s:Scope,id:string,key:string,fetcher:typeof fetch=fetch){
+ const r=await pool.query(`SELECT r.*,m.external_account_id FROM recurring_contracts r JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(r.organisation_id,r.seller_id,r.customer_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(r.organisation_id,r.seller_id,r.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.id=$3 AND l.user_id=$4 AND r.status<>'ended' AND m.test_mode AND m.provider='stripe'`,[s.organisationId,s.sellerId,id,s.userId]);if(!r.rowCount)throw Error('recurring_not_found');const row=r.rows[0];
+ await cancelStripeRecurring(key,row.external_account_id,row.external_subscription_id,fetcher);
+ const c=await pool.connect();try{await c.query('BEGIN');await c.query('UPDATE recurring_contracts SET cancel_at_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,id]);if(row.subscription_id)await c.query('UPDATE commercial_subscriptions SET cancel_at_period_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,row.subscription_id]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}

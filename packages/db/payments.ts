@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseStripeTestExpiry,parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
 import {reserveCheckoutFunding,finalizeCheckoutFunding} from './checkout-funding.ts';
+import {handleStripeRecurringEvent} from './recurring.ts';
 import {recordStripeTestRefund} from './refunds.ts';
 import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
@@ -12,12 +13,13 @@ export async function prepareTestCheckout(s:Scope,version:string,server:string){
  const membership=await c.query("SELECT l.customer_id FROM customer_user_links l JOIN memberships m USING(organisation_id,seller_id,user_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND m.role='customer'",[s.organisationId,s.sellerId,s.userId]);if(!membership.rowCount)throw Error('not_found');
  const data=await catalogue(c,s);
  const product=Object.values(build(s,data)).flat().find(p=>p.id===version&&p.locations.some(l=>l.serverId===server));
- if(!product||product.billing!=='one_time'||product.priceMinor<=0)throw Error('checkout_ineligible');
+ if(!product||product.priceMinor<=0||(product.billing==='recurring'&&(data.reseller||product.durationDays>365)))throw Error('checkout_ineligible');
  await requireCapacity(c,s.organisationId,server,s.sellerId,membership.rows[0].customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const customer=membership.rows[0].customer_id,id=randomUUID();
+ if(product.billing==='recurring'&&(await c.query("SELECT 1 FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND version_id=$4 AND server_id=$5 AND status<>'ended'",[s.organisationId,s.sellerId,customer,version,server])).rowCount)throw Error('checkout_already_pending');
  await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL AND NOT EXISTS(SELECT 1 FROM checkout_funding f WHERE (f.organisation_id,f.seller_id,f.checkout_id)=(checkout_intents.organisation_id,checkout_intents.seller_id,checkout_intents.id))",[s.organisationId,s.sellerId,customer]);
- const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at) SELECT $1,$2,$3,$4,$5,v.id,$7,v.provider,$8,$9,$10,$11,now()+interval '30 minutes' FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$6 ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,customer,merchant.rows[0].id,version,server,product.name,product.priceMinor,product.currency,product.durationDays]);
+ const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,billing_mode) SELECT $1,$2,$3,$4,$5,v.id,$7,v.provider,$8,$9,$10,$11,now()+interval '30 minutes',v.billing FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$6 ON CONFLICT(organisation_id,seller_id,customer_id,version_id,server_id) WHERE state='pending' DO NOTHING RETURNING id",[s.organisationId,s.sellerId,id,customer,merchant.rows[0].id,version,server,product.name,product.priceMinor,product.currency,product.durationDays]);
  if(!inserted.rowCount)throw Error('checkout_already_pending');
  if(data.reseller)await reserveCheckoutFunding(c,s,id,customer,version,server);
  await c.query('COMMIT');return {id,name:product.name,amountMinor:product.priceMinor,currency:product.currency,account:merchant.rows[0].external_account_id};
@@ -46,11 +48,12 @@ export async function openTestCheckout(s:Scope,id:string,config:{key:string;publ
  const r=await pool.query("SELECT q.*,m.external_account_id FROM checkout_intents q JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(q.organisation_id,q.seller_id,q.merchant_id) JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(q.organisation_id,q.seller_id,q.customer_id) WHERE q.organisation_id=$1 AND q.seller_id=$2 AND q.id=$3 AND l.user_id=$4 AND q.state='pending' AND q.expires_at>now() AND m.provider='stripe' AND m.test_mode AND m.status='verified'",[s.organisationId,s.sellerId,id,s.userId]);
  if(!r.rowCount)throw Error('checkout_not_found');const q=r.rows[0];
  const marked=await pool.query("UPDATE checkout_intents SET launch_started_at=coalesce(launch_started_at,now()) WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND expires_at>now()",[s.organisationId,s.sellerId,id]);if(marked.rowCount!==1)throw Error('checkout_state_conflict');
- const session=await createStripeTestCheckout({key:config.key,publicOrigin:config.publicOrigin,account:q.external_account_id,checkoutId:id,name:q.name,amountMinor:Number(q.price_minor),currency:q.currency},fetcher);
+ const session=await createStripeTestCheckout({key:config.key,publicOrigin:config.publicOrigin,account:q.external_account_id,checkoutId:id,name:q.name,amountMinor:Number(q.price_minor),currency:q.currency,billing:q.billing_mode,durationDays:q.duration_days},fetcher);
  const update=await pool.query("UPDATE checkout_intents SET external_session_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND (external_session_id IS NULL OR external_session_id=$4)",[s.organisationId,s.sellerId,id,session.id]);if(update.rowCount!==1)throw Error('checkout_state_conflict');return session;
 }
 // Deliberately sandbox-only. No public handler or live merchant activation.
 export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
+ const recurring=await handleStripeRecurringEvent(raw,signature,secret,nowSeconds);if(recurring)return recurring;
  const refund=await recordStripeTestRefund(raw,signature,secret,nowSeconds);if(refund)return refund;
  const expiry=parseStripeTestExpiry(raw,signature,secret,nowSeconds);
  if(expiry){
