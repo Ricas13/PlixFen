@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {pool} from './connection.ts';
+import {requireCapacity} from './capacity.ts';
 import {catalogue,build} from './storefront.ts';
 import {changeTiming,upgradeQuote} from '../domain/commercial.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
@@ -42,6 +43,7 @@ export async function preparePlanChange(s:Scope,id:string,target:string){
  const seg=segments[0],quote=upgradeQuote({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(end),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency},BigInt(next.priceMinor),next.currency,BigInt(now));
  if(quote.unusedMinor>0n||quote.additionalMinor<50n)throw Error('change_requires_review');amount=Number(quote.additionalMinor);kind='upgrade';
  }else if(!scheduled||scheduled.target_version_id!==target||next.timing!=='renewal')throw Error('change_ineligible');
+ await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const checkout=randomUUID();const snapshot={oldVersion:sub.version_id,periodEnd:new Date(end).toISOString(),fullPriceMinor:next.priceMinor,quotedAt:new Date(now).toISOString()};
  const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,change_subscription_id,change_kind,change_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id",[s.organisationId,s.sellerId,checkout,sub.customer_id,merchant.rows[0].id,target,sub.server_id,sub.provider,next.name+' — '+kind,amount,next.currency,next.durationDays,id,kind,JSON.stringify(snapshot)]);

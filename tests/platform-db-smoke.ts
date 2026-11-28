@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 import {cancelUnlaunchedCheckout,customerPendingCheckouts,prepareTestExtension,prepareTestCheckout,openTestCheckout,settleStripeTestWebhook,configureStripeTestMerchant} from '../packages/db/payments.ts';
+import {preparePlanChange,scheduleDowngrade,cancelScheduledDowngrade} from '../packages/db/plan-changes.ts';
 import {publishVersion,publicCatalogue} from '../packages/db/storefront.ts';
 import {changeManualHold,changeResellerSuspension,saveOverride,createMigrationPreview,latestMigrationPreview,resolveDesiredAccess} from '../packages/db/operations.ts';
 import {reconcileSandboxSilo,revealSandboxCredentials} from '../packages/db/sandbox-delivery.ts';
@@ -165,5 +166,35 @@ try{
  const memberGrant=randomUUID();await recordResellerTestFunding(a,ms,'membership',30,memberGrant,'test membership');await recordResellerTestFunding(a,ms,'membership',30,memberGrant,'test membership');
  assert.equal((await q('SELECT paid_through FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,ms])).rows[0].paid_through.getTime(),memberBefore+30*86400000);
  assert.equal((await resellerFundingSummary(org,ms))?.occupied,0);
- console.log('End-to-end checkout, settlement, override, migration, wholesale and reseller funding checks passed');
+ // Direct-seller upgrade/downgrade: separate customer, no prepaid extension.
+ const highPlan=randomUUID(),highVersion=randomUUID();
+ await q('INSERT INTO plans(organisation_id,seller_id,id) VALUES($1,$2,$3)',[org,seller,highPlan]);
+ await q("INSERT INTO plan_versions(organisation_id,seller_id,plan_id,id,version,name,provider,price_minor,currency,duration_days,streams,billing) VALUES($1,$2,$3,$4,1,'Four streams','silo',1000,'GBP',30,4,'one_time')",[org,seller,highPlan,highVersion]);
+ await q("INSERT INTO plan_servers VALUES($1,$2,$3,$4,'silo')",[org,seller,highVersion,source]);await q('INSERT INTO plan_libraries VALUES($1,$2,$3,$4)',[org,seller,highVersion,library]);await publishVersion(a,highVersion);
+ await assert.rejects(preparePlanChange(u,subscription,highVersion),/change_requires_review/);
+ const secondScope={...u,userId:secondUser};
+ const settleQuote=async(scope:typeof u,checkout:{id:string;amountMinor:number})=>{
+ const cs=await openTestCheckout(scope,checkout.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+checkout.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
+ const ev=signed({...event,id:'evt_'+checkout.id.replaceAll('-',''),data:{object:{...event.data.object,id:cs.id,payment_intent:'pi_'+checkout.id.replaceAll('-',''),amount_total:checkout.amountMinor,metadata:{plixfen_checkout:checkout.id}}}});
+ const paid=await settleStripeTestWebhook(ev.raw,ev.signature,secret,timestamp);if(paid.status!=='settled')throw Error('change settlement failed');assert.equal((await settleStripeTestWebhook(ev.raw,ev.signature,secret,timestamp)).status,'duplicate');return paid.subscriptionId;
+ };
+ const freshQuote=await prepareTestCheckout(secondScope,version,source);const changing=await settleQuote(secondScope,freshQuote);
+ // Simulate halfway through the paid term with real £6 cash history.
+ await q("UPDATE commercial_subscriptions SET period_start=now()-interval '15 days',period_end=now()+interval '15 days' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[org,seller,changing]);
+ await q("UPDATE paid_value_intervals i SET starts_at=s.period_start,ends_at=s.period_end FROM commercial_subscriptions s WHERE (i.organisation_id,i.seller_id,i.subscription_id)=(s.organisation_id,s.seller_id,s.id) AND s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3",[org,seller,changing]);
+ const up=await preparePlanChange(secondScope,changing,highVersion);assert.equal(up.amountMinor,200);
+ await assert.rejects(preparePlanChange(u,changing,highVersion),/change_ineligible/);
+ await assert.rejects(preparePlanChange(secondScope,changing,highVersion),/change_already_pending/);
+ assert.equal(await settleQuote(secondScope,up),changing);
+ assert.equal((await resolveDesiredAccess(org,seller,changing)).policy.streams,4);
+ await scheduleDowngrade(secondScope,changing,version);
+ assert.equal((await resolveDesiredAccess(org,seller,changing)).policy.streams,4);
+ await assert.rejects(preparePlanChange(secondScope,changing,version),/change_ineligible/);
+ await assert.rejects(prepareTestExtension(secondScope,changing),/scheduled_change_pending/);
+ await cancelScheduledDowngrade(secondScope,changing);await scheduleDowngrade(secondScope,changing,version);
+ await q("UPDATE commercial_subscriptions SET state='expired',period_start=now()-interval '31 days',period_end=now()-interval '1 day' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[org,seller,changing]);
+ const down=await preparePlanChange(secondScope,changing,version);assert.equal(down.amountMinor,600);assert.equal(await settleQuote(secondScope,down),changing);
+ assert.equal((await resolveDesiredAccess(org,seller,changing)).policy.streams,2);
+ assert.equal((await q('SELECT count(*) FROM subscription_plan_history WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,changing])).rows[0].count,'2');
+ console.log('End-to-end checkout, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}
