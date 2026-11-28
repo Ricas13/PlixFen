@@ -8,14 +8,15 @@ import {recordStripeTestRefund} from './refunds.ts';
 import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
-export async function prepareTestCheckout(s:Scope,version:string,server:string){
+export async function prepareTestCheckout(s:Scope,version:string,server:string,method:'stripe'|'paypal'='stripe'){
+ if(!['stripe','paypal'].includes(method))throw Error('checkout_ineligible');
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const membership=await c.query("SELECT l.customer_id FROM customer_user_links l JOIN memberships m USING(organisation_id,seller_id,user_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND m.role='customer'",[s.organisationId,s.sellerId,s.userId]);if(!membership.rowCount)throw Error('not_found');
  const data=await catalogue(c,s);
  const product=Object.values(build(s,data)).flat().find(p=>p.id===version&&p.locations.some(l=>l.serverId===server));
- if(!product||product.priceMinor<=0||(product.billing==='recurring'&&(data.reseller||product.durationDays>365)))throw Error('checkout_ineligible');
+ if(!product||product.priceMinor<=0||(product.billing==='recurring'&&(method!=='stripe'||data.reseller||product.durationDays>365)))throw Error('checkout_ineligible');
  await requireCapacity(c,s.organisationId,server,s.sellerId,membership.rows[0].customer_id);
- const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
+ const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider=$3 AND test_mode AND status='verified'",[s.organisationId,s.sellerId,method]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const customer=membership.rows[0].customer_id,id=randomUUID();
  if(product.billing==='recurring'&&(await c.query("SELECT 1 FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND version_id=$4 AND server_id=$5 AND status<>'ended'",[s.organisationId,s.sellerId,customer,version,server])).rowCount)throw Error('checkout_already_pending');
  await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND state='pending' AND expires_at<=now() AND launch_started_at IS NULL AND NOT EXISTS(SELECT 1 FROM checkout_funding f WHERE (f.organisation_id,f.seller_id,f.checkout_id)=(checkout_intents.organisation_id,checkout_intents.seller_id,checkout_intents.id))",[s.organisationId,s.sellerId,customer]);
@@ -66,17 +67,21 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  }
  const evidence=parseStripeSettlement(raw,signature,secret,nowSeconds);if(!evidence)return {status:'ignored'} as const;
+ return settleVerifiedOneTime('stripe',evidence);
+}
+// Internal boundary: callers must supply evidence from authenticated provider APIs or verified signed events.
+export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:{account:string;checkoutId:string;sessionId:string;paymentId:string;eventId:string;kind:string;amountMinor:number;currency:string}){
  const c=await pool.connect();try{await c.query('BEGIN');
- const merchants=await c.query("SELECT * FROM merchant_accounts WHERE provider='stripe' AND external_account_id=$1 AND test_mode AND status='verified'",[evidence.account]);if(merchants.rowCount!==1)throw Error('merchant_not_configured');
+ const merchants=await c.query("SELECT * FROM merchant_accounts WHERE provider=$2 AND external_account_id=$1 AND test_mode AND status='verified'",[evidence.account,provider]);if(merchants.rowCount!==1)throw Error('merchant_not_configured');
  const m=merchants.rows[0],scope=[m.organisation_id,m.seller_id];
  const r=await c.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND merchant_id=$4 FOR UPDATE',[...scope,evidence.checkoutId,m.id]);if(!r.rowCount)throw Error('checkout_not_found');const q=r.rows[0];
- if(q.external_session_id!==evidence.sessionId||Number(q.price_minor)!==evidence.amountMinor||q.currency!==evidence.currency)throw Error('settlement_mismatch');
+ if(q.billing_mode!=='one_time'||q.external_session_id!==evidence.sessionId||Number(q.price_minor)!==evidence.amountMinor||q.currency!==evidence.currency)throw Error('settlement_mismatch');
  const existing=await c.query('SELECT external_payment_id FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3',[...scope,q.id]);
  if(existing.rowCount){if(existing.rows[0].external_payment_id!==evidence.paymentId||q.state!=='settled')throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
  if(q.state!=='pending')throw Error('settlement_requires_review');
  await finalizeCheckoutFunding(c,m.organisation_id,m.seller_id,q.id,'capture');
  const payment=randomUUID(),sub=q.extension_of??q.change_subscription_id??randomUUID(),job=randomUUID();
- const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind]);if(!event.rowCount)throw Error('settlement_event_conflict');
+ const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$6,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind,provider]);if(!event.rowCount)throw Error('settlement_event_conflict');
  await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,m.id,q.id,evidence.paymentId,q.price_minor,q.currency]);
  if(q.change_subscription_id){await applyPaidPlanChange(c,q,payment);}
  else if(q.extension_of){
@@ -105,8 +110,8 @@ export async function configureStripeTestMerchant(scope:Scope,account:string,key
 }
 
 export async function customerPendingCheckouts(s:Scope){
- const r=await pool.query(`SELECT q.id,q.name,q.price_minor,q.currency,q.expires_at,q.launch_started_at,q.external_session_id FROM checkout_intents q JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(q.organisation_id,q.seller_id,q.customer_id) WHERE q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.state='pending' ORDER BY q.expires_at LIMIT 50`,[s.organisationId,s.sellerId,s.userId]);
- return r.rows.map(x=>({id:String(x.id),name:String(x.name),amountMinor:Number(x.price_minor),currency:String(x.currency),canResume:new Date(x.expires_at).getTime()>Date.now(),launched:Boolean(x.launch_started_at)}));
+ const r=await pool.query(`SELECT q.id,q.name,q.price_minor,q.currency,q.expires_at,q.launch_started_at,q.external_session_id,m.provider AS payment_method FROM checkout_intents q JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(q.organisation_id,q.seller_id,q.merchant_id) JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(q.organisation_id,q.seller_id,q.customer_id) WHERE q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.state='pending' ORDER BY q.expires_at LIMIT 50`,[s.organisationId,s.sellerId,s.userId]);
+ return r.rows.map(x=>({id:String(x.id),name:String(x.name),amountMinor:Number(x.price_minor),currency:String(x.currency),canResume:new Date(x.expires_at).getTime()>Date.now(),launched:Boolean(x.launch_started_at),method:String(x.payment_method),externalId:x.external_session_id?String(x.external_session_id):null}));
 }
 export async function cancelUnlaunchedCheckout(s:Scope,id:string){
  const c=await pool.connect();try{await c.query('BEGIN');const r=await c.query(`UPDATE checkout_intents q SET state='expired' FROM customer_user_links l WHERE (q.organisation_id,q.seller_id,q.customer_id)=(l.organisation_id,l.seller_id,l.customer_id) AND q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.id=$4 AND q.state='pending' AND q.launch_started_at IS NULL`,[s.organisationId,s.sellerId,s.userId,id]);
