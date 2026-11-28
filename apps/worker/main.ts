@@ -14,6 +14,7 @@ async function sweep(){
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await snapshotPlatformUsage();
+ await pool.query("UPDATE checkout_intents SET state='expired' WHERE state='pending' AND expires_at<=now() AND launch_started_at IS NULL");
  await pool.query("UPDATE provider_jobs SET state='failed',lease_token=NULL,lease_until=NULL,last_error='attempts_exhausted' WHERE state='running' AND attempts>=8 AND lease_until<=now()");
  const expired=await pool.query("SELECT organisation_id,seller_id,operation_key FROM credit_holds WHERE state='reserved' AND expires_at<=now() ORDER BY expires_at LIMIT 100");
  for(const row of expired.rows)try{await finalizeCreditHold({organisationId:row.organisation_id,sellerId:row.seller_id},row.operation_key,'release');}catch{console.warn('Credit hold release needs review');}

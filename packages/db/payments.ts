@@ -1,7 +1,7 @@
 import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
-import {parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
+import {parseStripeTestExpiry,parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 async function requireCapacity(c:PoolClient,org:string,server:string,seller:string,customer:string){
@@ -54,6 +54,13 @@ export async function openTestCheckout(s:Scope,id:string,config:{key:string;publ
 }
 // Deliberately sandbox-only. No public handler or live merchant activation.
 export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
+ const expiry=parseStripeTestExpiry(raw,signature,secret,nowSeconds);
+ if(expiry){
+ // Only a signed terminal unpaid event, tied to this merchant and session,
+ // can release a launched checkout. Never release a settled purchase.
+ const result=await pool.query(`UPDATE checkout_intents q SET state='expired' FROM merchant_accounts m WHERE (m.organisation_id,m.seller_id,m.id)=(q.organisation_id,q.seller_id,q.merchant_id) AND m.provider='stripe' AND m.test_mode AND m.external_account_id=$1 AND q.id=$2 AND q.external_session_id=$3 AND q.state='pending'`,[expiry.account,expiry.checkoutId,expiry.sessionId]);
+ return {status:result.rowCount?'expired':'ignored'} as const;
+ }
  const evidence=parseStripeSettlement(raw,signature,secret,nowSeconds);if(!evidence)return {status:'ignored'} as const;
  const c=await pool.connect();try{await c.query('BEGIN');
  const merchants=await c.query("SELECT * FROM merchant_accounts WHERE provider='stripe' AND external_account_id=$1 AND test_mode AND status='verified'",[evidence.account]);if(merchants.rowCount!==1)throw Error('merchant_not_configured');
@@ -89,4 +96,13 @@ export async function configureStripeTestMerchant(scope:Scope,account:string,key
  const r=await c.query("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'stripe',$4,true,'verified') ON CONFLICT(provider,external_account_id,test_mode) DO UPDATE SET status='verified' WHERE merchant_accounts.organisation_id=excluded.organisation_id AND merchant_accounts.seller_id=excluded.seller_id RETURNING id",[scope.organisationId,scope.sellerId,id,verified.id]);if(!r.rowCount)throw Error('merchant_conflict');
  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'merchant.test_verified',$4)",[scope.organisationId,randomUUID(),scope.userId,JSON.stringify({merchantId:id})]);await c.query('COMMIT');return id;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+
+export async function customerPendingCheckouts(s:Scope){
+ const r=await pool.query(`SELECT q.id,q.name,q.price_minor,q.currency,q.expires_at,q.launch_started_at,q.external_session_id FROM checkout_intents q JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(q.organisation_id,q.seller_id,q.customer_id) WHERE q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.state='pending' ORDER BY q.expires_at LIMIT 50`,[s.organisationId,s.sellerId,s.userId]);
+ return r.rows.map(x=>({id:String(x.id),name:String(x.name),amountMinor:Number(x.price_minor),currency:String(x.currency),canResume:new Date(x.expires_at).getTime()>Date.now(),launched:Boolean(x.launch_started_at)}));
+}
+export async function cancelUnlaunchedCheckout(s:Scope,id:string){
+ const r=await pool.query(`UPDATE checkout_intents q SET state='expired' FROM customer_user_links l WHERE (q.organisation_id,q.seller_id,q.customer_id)=(l.organisation_id,l.seller_id,l.customer_id) AND q.organisation_id=$1 AND q.seller_id=$2 AND l.user_id=$3 AND q.id=$4 AND q.state='pending' AND q.launch_started_at IS NULL`,[s.organisationId,s.sellerId,s.userId,id]);
+ if(!r.rowCount)throw Error('checkout_not_cancellable');
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
-import {prepareTestExtension,prepareTestCheckout,openTestCheckout,settleStripeTestWebhook,configureStripeTestMerchant} from '../packages/db/payments.ts';
+import {cancelUnlaunchedCheckout,customerPendingCheckouts,prepareTestExtension,prepareTestCheckout,openTestCheckout,settleStripeTestWebhook,configureStripeTestMerchant} from '../packages/db/payments.ts';
 import {publishVersion,publicCatalogue} from '../packages/db/storefront.ts';
 import {saveOverride,createMigrationPreview,latestMigrationPreview,resolveDesiredAccess} from '../packages/db/operations.ts';
 import {reconcileSandboxSilo,revealSandboxCredentials} from '../packages/db/sandbox-delivery.ts';
@@ -63,6 +63,17 @@ try{
  await q('UPDATE media_servers SET max_active_customers=1 WHERE organisation_id=$1 AND id=$2',[org,source]);
  await assert.rejects(prepareTestCheckout({...u,userId:secondUser},version,source),/server_capacity_exhausted/);
  await assert.rejects(prepareTestExtension({...u,userId:secondUser},subscription),/extension_ineligible/);
+ const unlaunched=await prepareTestExtension(u,subscription);
+ assert.ok((await customerPendingCheckouts(u)).some(p=>p.id===unlaunched.id&&!p.launched));
+ await assert.rejects(cancelUnlaunchedCheckout({...u,userId:secondUser},unlaunched.id),/checkout_not_cancellable/);
+ await cancelUnlaunchedCheckout(u,unlaunched.id);
+ const abandon=await prepareTestExtension(u,subscription);
+ const abandonedSession=await openTestCheckout(u,abandon.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+abandon.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
+ await assert.rejects(cancelUnlaunchedCheckout(u,abandon.id),/checkout_not_cancellable/);
+ const expireEvent=signed({...event,id:'evt_expired_'+abandon.id.replaceAll('-',''),type:'checkout.session.expired',data:{object:{...event.data.object,id:abandonedSession.id,status:'expired',payment_status:'unpaid',metadata:{plixfen_checkout:abandon.id}}}});
+ assert.equal((await settleStripeTestWebhook(expireEvent.raw,expireEvent.signature,secret,timestamp)).status,'expired');
+ assert.equal((await settleStripeTestWebhook(expireEvent.raw,expireEvent.signature,secret,timestamp)).status,'ignored');
+ assert.equal((await customerPendingCheckouts(u)).length,0);
  const desired=await resolveDesiredAccess(org,seller,subscription);assert.equal(desired.policy.enabled,true);assert.equal(desired.state,'blocked_certification');
  await q("UPDATE media_servers SET base_url='https://media.example.test',encrypted_api_key=$3,last_discovery_attempt_at=now() WHERE organisation_id=$1 AND id=$2",[org,source,encryptCredential('mock-key','a'.repeat(64),org+':'+source)]);
  let remote:any=null,creates=0;const mock:typeof fetch=async(input,init)=>{const method=init?.method;const path=new URL(String(input)).pathname;

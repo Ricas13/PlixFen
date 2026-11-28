@@ -25,6 +25,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
 - [ ] Merchant onboarding, PayPal and live payment certification
 - [x] Test-mode one-time extensions preserve assignment, original contract terms and non-overlapping paid-value intervals; capacity reservation at checkout
+- [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [ ] Live checkout, recurring renewal, cancellation and plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [ ] Checkout wiring of credit reservations, financial reconciliation and refunds
