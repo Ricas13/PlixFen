@@ -36,7 +36,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Existing Stripe Standard test account connection via OAuth with one-use seller/session-bound state; manual account-ID web assignment removed
 - [x] PayPal sandbox one-time orders, seller-specific credentials, authenticated capture readback and verified webhook settlement; mock-provider/PostgreSQL integration tests for ownership, capture, webhook verification and duplicate settlement
 - [x] New Standard Stripe sandbox account onboarding with durable idempotency, authenticated link refresh and readiness readback
-- [ ] PayPal recurring billing/refunds, live payment certification
+- [x] PayPal sandbox partial/full refund request, authenticated capture/refund readback, monotonic cumulative refund and signed webhook reconciliation
+- [ ] PayPal recurring billing and live payment certification
 - [x] Test-mode one-time extensions preserve assignment, original contract terms and non-overlapping paid-value intervals; capacity reservation at checkout
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [x] Direct-seller sandbox one-time plan changes: immediate paid upgrade for a single current paid interval, scheduled downgrade applied on paid renewal after expiry; immutable plan history
@@ -47,7 +48,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry
 - [x] Test-mode Stripe cumulative refund reconciliation, duplicate/out-of-order protection, payment history and explicit access review
 - [x] Seller-scoped Stripe sandbox partial/full refund initiation, durable request, specific provider refund readback and signed cumulative confirmation; no blind retry after ambiguous submission
-- [ ] Production financial reconciliation, PayPal refunds, wholesale refund policy and multi-rate reseller upgrades
+- [ ] Production financial reconciliation, wholesale refund policy and multi-rate reseller upgrades
 - [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
 - [x] Docker operations worker for expiry, discovery refresh and desired-state updates

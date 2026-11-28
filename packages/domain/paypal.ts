@@ -48,3 +48,21 @@ export async function verifyPayPalWebhookRegistration(c:PayPalCredentials,token:
  const expected=origin(publicOrigin)+'/webhooks/paypal/test/'+c.merchant;
  if(data.id!==c.webhook||data.url!==expected||!Array.isArray(data.event_types)||!data.event_types.some((e:any)=>e.name==='PAYMENT.CAPTURE.COMPLETED'||e.name==='*'))throw Error('paypal_webhook_registration_mismatch');
 }
+
+export async function submitPayPalRefund(token:string,captureId:string,requestId:string,amountMinor:number,currency:string,fetcher:typeof fetch=fetch){
+ if(!validId(captureId)||!validId(requestId)||!['GBP','USD','EUR'].includes(currency))throw Error('invalid_refund_request');
+ const result=await api(token,'/v2/payments/captures/'+captureId+'/refund','POST',fetcher,{amount:{currency_code:currency,value:paypalMoney(amountMinor)},custom_id:requestId},'pfr-'+requestId.replaceAll('-',''));
+ if(!validId(result.id)||!['COMPLETED','PENDING'].includes(result.status)||result.amount?.currency_code!==currency||result.amount?.value!==paypalMoney(amountMinor))throw Error('refund_requires_review');return result.id as string;
+}
+function refundMoney(m:any){if(!m||!['GBP','USD','EUR'].includes(m.currency_code)||typeof m.value!=='string'||!/^\d{1,12}(\.\d{1,2})?$/.test(m.value))throw Error('refund_requires_review');const [whole,fraction='']=m.value.split('.');const minor=Number(BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0')));if(!Number.isSafeInteger(minor)||minor<=0)throw Error('refund_requires_review');return {currency:String(m.currency_code),minor};}
+export async function readPayPalRefund(token:string,id:string,fetcher:typeof fetch=fetch){
+ if(!validId(id))throw Error('refund_requires_review');
+ const r=await api(token,'/v2/payments/refunds/'+id,'GET',fetcher);if(r.id!==id||r.status!=='COMPLETED')throw Error('refund_requires_review');
+ const up=(r.links??[]).filter((l:any)=>l.rel==='up'&&l.method==='GET');if(up.length!==1)throw Error('refund_requires_review');
+ const url=new URL(up[0].href),match=/^\/v2\/payments\/captures\/([A-Za-z0-9-]{1,100})$/.exec(url.pathname);
+ if(!['https://api-m.sandbox.paypal.com','https://api.sandbox.paypal.com'].includes(url.origin)||url.username||url.password||url.search||url.hash||!match)throw Error('refund_requires_review');
+ const amount=refundMoney(r.amount),total=refundMoney(r.seller_payable_breakdown?.total_refunded_amount);if(amount.currency!==total.currency||total.minor<amount.minor)throw Error('refund_requires_review');
+ const captureId=match[1],capture=await api(token,'/v2/payments/captures/'+captureId,'GET',fetcher),original=refundMoney(capture.amount);
+ if(capture.id!==captureId||!['PARTIALLY_REFUNDED','REFUNDED'].includes(capture.status)||original.currency!==amount.currency||total.minor>original.minor||(capture.status==='REFUNDED'&&total.minor!==original.minor))throw Error('refund_requires_review');
+ return {refundId:id,captureId,customId:typeof r.custom_id==='string'?r.custom_id:null,currency:amount.currency,amountMinor:amount.minor,totalMinor:total.minor,originalMinor:original.minor};
+}
