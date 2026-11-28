@@ -1,3 +1,4 @@
+import {requestRetailRefund,verifyRetailRefund} from '../packages/db/refunds.ts';
 import {beginNewStripeOnboarding,confirmNewStripeOnboarding} from '../packages/db/stripe-onboarding.ts';
 import {configureTrial,issueTrial} from '../packages/db/trials.ts';
 import {createPromotion} from '../packages/db/promotions.ts';
@@ -289,5 +290,13 @@ try{
  await assert.rejects(prepareTestCheckout(trialScope,version,source,'stripe','RETURN25'),/promotion_ineligible/);
  await q("UPDATE commercial_subscriptions SET state='expired',period_start=now()-interval '60 days',period_end=now()-interval '30 days' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3",[org,seller,trialCustomer]);
  const returning=await prepareTestCheckout(trialScope,version,source,'stripe','RETURN25');assert.equal(returning.amountMinor,450);await cancelUnlaunchedCheckout(trialScope,returning.id);
+ const refundPayment=(await q('SELECT id,external_payment_id FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3',[org,seller,promoPaid.id])).rows[0];
+ const refundFetch:typeof fetch=async(_url,init)=>{assert.equal(new Headers(init?.headers).get('Stripe-Account'),quote.account);return Response.json({id:'re_fixture',payment_intent:refundPayment.external_payment_id,amount:100,status:'succeeded'});};
+ await assert.rejects(requestRetailRefund(secondScope,refundPayment.id,100,'sk_test_fixture',refundFetch),/forbidden/);
+ const refundRequest=await requestRetailRefund(a,refundPayment.id,100,'sk_test_fixture',refundFetch);await assert.rejects(requestRetailRefund(a,refundPayment.id,100,'sk_test_fixture',refundFetch),/refund_already_pending/);
+ const refundRead:typeof fetch=async()=>Response.json({id:'re_fixture',payment_intent:refundPayment.external_payment_id,amount:100,status:'succeeded',metadata:{plixfen_refund:refundRequest}});
+ await assert.rejects(verifyRetailRefund(a,refundPayment.id,'sk_test_fixture',refundRead),/refund_requires_review/);
+ const confirmedRefund=signed({id:'evt_refund_request_'+promoPaid.id.replaceAll('-',''),type:'charge.refunded',account:quote.account,livemode:false,data:{object:{id:'ch_'+promoPaid.id.replaceAll('-',''),livemode:false,paid:true,payment_intent:refundPayment.external_payment_id,amount:450,amount_refunded:100,currency:'gbp'}}});assert.equal((await settleStripeTestWebhook(confirmedRefund.raw,confirmedRefund.signature,secret,timestamp)).status,'refund_recorded');
+ await verifyRetailRefund(a,refundPayment.id,'sk_test_fixture',refundRead);assert.equal((await q('SELECT state FROM retail_refund_requests WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,refundRequest])).rows[0].state,'confirmed');
  console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}

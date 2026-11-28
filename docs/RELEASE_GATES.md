@@ -45,7 +45,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry
 - [x] Test-mode Stripe cumulative refund reconciliation, duplicate/out-of-order protection, payment history and explicit access review
-- [x] Seller-scoped Stripe sandbox partial/full refund initiation, durable request and webhook cumulative confirmation; no blind retry after ambiguous submission
+- [x] Seller-scoped Stripe sandbox partial/full refund initiation, durable request, specific provider refund readback and signed cumulative confirmation; no blind retry after ambiguous submission
 - [ ] Production financial reconciliation, PayPal refunds, wholesale refund policy and multi-rate reseller upgrades
 - [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
