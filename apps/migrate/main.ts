@@ -12,7 +12,7 @@ const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg
  await c.query('GRANT USAGE ON SCHEMA public TO plixfen_runtime');
  await c.query('GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO plixfen_runtime');
  await c.query('REVOKE INSERT,UPDATE,DELETE ON schema_migrations FROM plixfen_runtime');
- await c.query('REVOKE UPDATE,DELETE ON audit_events,credit_entries,payment_events,payment_transactions,paid_value_intervals,subscription_plan_history,recurring_invoice_receipts,reseller_test_funding,wholesale_rate_versions FROM plixfen_runtime');
+ await c.query('REVOKE UPDATE,DELETE ON audit_events,credit_entries,payment_events,payment_transactions,paid_value_intervals,subscription_plan_history,recurring_invoice_receipts,reseller_test_funding,wholesale_rate_versions,reseller_membership_receipts,retail_promotion_redemptions FROM plixfen_runtime');
  await c.query('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO plixfen_runtime');
  await c.query('COMMIT');console.log('Database migrated; non-owner runtime role configured');
 }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();await pool.end();}
