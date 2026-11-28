@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {encryptCredential,decryptCredential} from '../domain/media-discovery.ts';
-import {paypalToken,createPayPalOrder,capturePayPalOrder,paypalCaptureEvidence,getPayPalOrder,verifyPayPalWebhook,type PayPalCredentials} from '../domain/paypal.ts';
+import {paypalToken,createPayPalOrder,capturePayPalOrder,paypalCaptureEvidence,getPayPalOrder,verifyPayPalWebhook,verifyPayPalWebhookRegistration,type PayPalCredentials} from '../domain/paypal.ts';
 import {settleVerifiedOneTime} from './payments.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 const key=()=>process.env.AUTH_ENCRYPTION_KEY??'';
@@ -11,6 +11,7 @@ export function paypalEnabled(){return process.env.ENABLE_PAYPAL_SANDBOX==='true
 export async function configurePayPalSandbox(s:Scope,credentials:PayPalCredentials,fetcher:typeof fetch=fetch){
  if(!paypalEnabled())throw Error('paypal_not_enabled');const actor=await pool.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role IN ('admin','reseller')",[s.organisationId,s.sellerId,s.userId]);if(!actor.rowCount)throw Error('forbidden');
  const token=await paypalToken(credentials,fetcher);
+ await verifyPayPalWebhookRegistration(credentials,token,origin(),fetcher);
  // An uncaptured test order verifies default receiving merchant. No buyer
  // is redirected, no money is collected, and the validation order expires.
  await createPayPalOrder(credentials,{id:randomUUID(),amountMinor:100,currency:'GBP'},origin(),token,fetcher);
@@ -37,9 +38,9 @@ export async function capturePayPalCheckout(s:Scope,id:string,fetcher:typeof fet
 }
 export async function handlePayPalWebhook(merchantId:string,raw:Buffer,headers:Record<string,unknown>,fetcher:typeof fetch=fetch){
  if(!paypalEnabled()||raw.length>1024*1024)throw Error('invalid_paypal_webhook');const event=JSON.parse(raw.toString('utf8'));
- const m=await pool.query("SELECT p.* FROM paypal_sandbox_credentials p JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) WHERE p.merchant_id=$1 AND m.provider='paypal' AND m.test_mode AND m.status='verified'",[merchantId]);if(m.rowCount!==1)throw Error('merchant_not_configured');
+ const m=await pool.query("SELECT p.* FROM paypal_sandbox_credentials p JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) WHERE m.external_account_id=$1 AND m.provider='paypal' AND m.test_mode AND m.status='verified'",[merchantId]);if(m.rowCount!==1)throw Error('merchant_not_configured');
  const row=m.rows[0],cred=credentials(row),token=await paypalToken(cred,fetcher);await verifyPayPalWebhook(cred,token,event,headers,fetcher);if(event.event_type!=='PAYMENT.CAPTURE.COMPLETED')return {status:'ignored'};
  const orderId=event.resource?.supplementary_data?.related_ids?.order_id;
- const q=await pool.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_session_id=$4',[row.organisation_id,row.seller_id,merchantId,orderId]);if(q.rowCount!==1)throw Error('checkout_not_found');
+ const q=await pool.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_session_id=$4',[row.organisation_id,row.seller_id,row.merchant_id,orderId]);if(q.rowCount!==1)throw Error('checkout_not_found');
  const data=await getPayPalOrder(token,orderId,fetcher);const evidence=paypalCaptureEvidence(data,quote(q.rows[0]),cred.merchant,orderId);if(evidence.paymentId!==event.resource.id)throw Error('paypal_capture_mismatch');return settleVerifiedOneTime('paypal',evidence);
 }

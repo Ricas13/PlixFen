@@ -22,7 +22,7 @@ export async function createPayPalOrder(c:PayPalCredentials,q:Quote,publicOrigin
  if(!['GBP','USD','EUR'].includes(q.currency)||!validId(q.id))throw Error('invalid_paypal_amount');const o=origin(publicOrigin);
  // Omit an explicit payee; the authenticated REST app's default receiving
  // merchant must match the configured account on authoritative GET readback.
- const data=await api(token,'/v2/checkout/orders','POST',fetcher,{intent:'CAPTURE',purchase_units:[{custom_id:q.id,amount:{currency_code:q.currency,value:paypalMoney(q.amountMinor)}}],payment_source:{paypal:{experience_context:{return_url:o+'/shop/paypal-return',cancel_url:o+'/shop/payment-return',shipping_preference:'NO_SHIPPING',user_action:'PAY_NOW'}}}},'pf-create-'+q.id);
+ const data=await api(token,'/v2/checkout/orders','POST',fetcher,{intent:'CAPTURE',purchase_units:[{custom_id:q.id,amount:{currency_code:q.currency,value:paypalMoney(q.amountMinor)}}],payment_source:{paypal:{experience_context:{return_url:o+'/shop/paypal-return',cancel_url:o+'/shop/payment-return',shipping_preference:'NO_SHIPPING',user_action:'PAY_NOW'}}}},'pfc-'+q.id.replaceAll('-',''));
  if(!validId(data.id))throw Error('invalid_paypal_order');const actual=await getPayPalOrder(token,data.id,fetcher);if(actual.id!==data.id)throw Error('paypal_order_mismatch');purchase(actual,q,c.merchant);
  const link=(data.links??[]).find((l:any)=>['approve','payer-action'].includes(l.rel));const url=new URL(link?.href??'');if(url.origin!=='https://www.sandbox.paypal.com'||url.username||url.password)throw Error('invalid_paypal_approval');return {id:data.id as string,url:url.toString()};
 }
@@ -33,11 +33,18 @@ export function paypalCaptureEvidence(data:any,q:Quote,merchant:string,orderId:s
 }
 export async function capturePayPalOrder(c:PayPalCredentials,q:Quote,id:string,token:string,fetcher:typeof fetch=fetch){
  let data=await getPayPalOrder(token,id,fetcher);if(data.id!==id)throw Error('paypal_order_mismatch');purchase(data,q,c.merchant);
- if(data.status==='APPROVED'){try{await api(token,'/v2/checkout/orders/'+id+'/capture','POST',fetcher,{},'pf-capture-'+q.id);}catch{/* Capture may have succeeded despite a lost response. Verify via GET. */}data=await getPayPalOrder(token,id,fetcher);}
+ if(data.status==='APPROVED'){try{await api(token,'/v2/checkout/orders/'+id+'/capture','POST',fetcher,{},'pfp-'+q.id.replaceAll('-',''));}catch{/* Capture may have succeeded despite a lost response. Verify via GET. */}data=await getPayPalOrder(token,id,fetcher);}
  return paypalCaptureEvidence(data,q,c.merchant,id);
 }
 export async function verifyPayPalWebhook(c:PayPalCredentials,token:string,event:unknown,headers:Record<string,unknown>,fetcher:typeof fetch=fetch){
  const names=['paypal-auth-algo','paypal-cert-url','paypal-transmission-id','paypal-transmission-sig','paypal-transmission-time'];const vals=names.map(n=>headers[n]);if(vals.some(v=>typeof v!=='string'||!v||v.length>4096))throw Error('invalid_paypal_webhook');
  const cert=new URL(String(vals[1]));if(cert.protocol!=='https:'||!['api.sandbox.paypal.com','api-m.sandbox.paypal.com'].includes(cert.hostname)||cert.username||cert.password)throw Error('invalid_paypal_webhook');
  const result=await api(token,'/v1/notifications/verify-webhook-signature','POST',fetcher,{auth_algo:vals[0],cert_url:vals[1],transmission_id:vals[2],transmission_sig:vals[3],transmission_time:vals[4],webhook_id:c.webhook,webhook_event:event});if(result.verification_status!=='SUCCESS')throw Error('invalid_paypal_webhook');
+}
+
+export async function verifyPayPalWebhookRegistration(c:PayPalCredentials,token:string,publicOrigin:string,fetcher:typeof fetch=fetch){
+ if(!validId(c.webhook)||!validId(c.merchant))throw Error('invalid_paypal_credentials');
+ const data=await api(token,'/v1/notifications/webhooks/'+c.webhook,'GET',fetcher);
+ const expected=origin(publicOrigin)+'/webhooks/paypal/test/'+c.merchant;
+ if(data.id!==c.webhook||data.url!==expected||!Array.isArray(data.event_types)||!data.event_types.some((e:any)=>e.name==='PAYMENT.CAPTURE.COMPLETED'||e.name==='*'))throw Error('paypal_webhook_registration_mismatch');
 }
