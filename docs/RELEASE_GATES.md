@@ -33,7 +33,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
 - [x] Existing Stripe Standard test account connection via OAuth with one-use seller/session-bound state; manual account-ID web assignment removed
 - [x] PayPal sandbox one-time orders, seller-specific credentials, authenticated capture readback and verified webhook settlement; mock-provider/PostgreSQL integration tests for ownership, capture, webhook verification and duplicate settlement
-- [ ] New-account Stripe onboarding, PayPal recurring billing/refunds, live payment certification
+- [x] New Standard Stripe sandbox account onboarding with durable idempotency, authenticated link refresh and readiness readback
+- [ ] PayPal recurring billing/refunds, live payment certification
 - [x] Test-mode one-time extensions preserve assignment, original contract terms and non-overlapping paid-value intervals; capacity reservation at checkout
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [x] Direct-seller sandbox one-time plan changes: immediate paid upgrade for a single current paid interval, scheduled downgrade applied on paid renewal after expiry; immutable plan history
