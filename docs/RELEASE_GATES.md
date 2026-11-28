@@ -60,7 +60,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] PostgreSQL logical backups, SHA-256 integrity validation, isolated restore tooling and CI restore drill
 - [x] Opt-in Discord/Telegram sandbox payment notifications and delivery history; encrypted seller channels and bounded outbox processing
 - [x] Configurable SaaS usage rates, exact complete-period statement generation, operator publication and tenant-scoped published history
-- [ ] Full notification lifecycle, Seerr integration, tax invoices and real platform payment collection, scheduled encrypted offsite backup retention and observability
+- [x] Worker readiness endpoint, tenant-scoped operations issue counts and audited failed-job retry; grouped responsive navigation
+- [ ] Full notification lifecycle, Seerr integration, tax invoices and real platform payment collection, scheduled encrypted offsite backup retention and production monitoring/visual acceptance
 - [ ] Live end-to-end and legal/commercial certification
 
 No checkbox represents live integration certification. Tests are required for each implementation increment.
