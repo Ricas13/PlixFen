@@ -26,7 +26,8 @@ This branch is a development implementation, not production certification. Keep 
 - [ ] Automated reseller membership billing and credit purchases
 - [x] Opt-in test-mode Stripe direct-charge adapter, test merchant configuration, hosted sandbox checkout and signed atomic one-time settlement (no live checkout)
 - [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
-- [ ] Merchant onboarding, PayPal and live payment certification
+- [x] Existing Stripe Standard test account connection via OAuth with one-use seller/session-bound state; manual account-ID web assignment removed
+- [ ] New-account onboarding, PayPal and live payment certification
 - [x] Test-mode one-time extensions preserve assignment, original contract terms and non-overlapping paid-value intervals; capacity reservation at checkout
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [ ] Live checkout, recurring renewal, cancellation and plan-change execution
