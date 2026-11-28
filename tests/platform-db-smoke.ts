@@ -132,6 +132,7 @@ try{
  const walletState=async()=> (await q('SELECT balance_units,reserved_units FROM credit_wallets WHERE organisation_id=$1 AND seller_id=$2',[org,reseller])).rows[0];
  assert.equal((await walletState()).reserved_units,'1000');
  await cancelUnlaunchedCheckout(resellerCustomer,rquote.id);assert.equal((await walletState()).reserved_units,'0');
+ await saveWholesaleRule({organisationId:org,userId:admin},reseller,source,{mode:'fixed',durationDays:30,streams:4,libraryGroups:[library],units:'2000'});
  const locked=await prepareTestCheckout(resellerCustomer,rv,source);
  await saveWholesaleRule({organisationId:org,userId:admin},reseller,source,{mode:'fixed',durationDays:30,streams:2,libraryGroups:[library],units:'1500'});
  const complete=await openTestCheckout(resellerCustomer,locked.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+locked.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
@@ -257,5 +258,14 @@ try{
  const fEvent=signed({...event,id:'evt_funding_'+fundingId.replaceAll('-',''),data:{object:{...event.data.object,id:fSession.id,amount_total:500,payment_intent:'pi_'+fundingId.replaceAll('-',''),metadata:{plixfen_checkout:fundingId}}}});
  const walletPrior=BigInt((await walletState()).balance_units);
  assert.equal((await settleStripeTestWebhook(fEvent.raw,fEvent.signature,secret,timestamp)).status,'funding_settled');assert.equal((await settleStripeTestWebhook(fEvent.raw,fEvent.signature,secret,timestamp)).status,'funding_duplicate');assert.equal(BigInt((await walletState()).balance_units),walletPrior+2000n);
+ const resellerHighPlan=randomUUID(),resellerHighVersion=randomUUID();
+ await q('INSERT INTO plans(organisation_id,seller_id,id) VALUES($1,$2,$3)',[org,reseller,resellerHighPlan]);
+ await q("INSERT INTO plan_versions(organisation_id,seller_id,plan_id,id,version,name,provider,price_minor,currency,duration_days,streams,billing) VALUES($1,$2,$3,$4,1,'Reseller four streams','silo',1000,'GBP',30,4,'one_time')",[org,reseller,resellerHighPlan,resellerHighVersion]);await q("INSERT INTO plan_servers VALUES($1,$2,$3,$4,'silo')",[org,reseller,resellerHighVersion,source]);await q('INSERT INTO plan_libraries VALUES($1,$2,$3,$4)',[org,reseller,resellerHighVersion,library]);await publishVersion(resellerActor,resellerHighVersion);
+ await q("UPDATE commercial_subscriptions SET period_start=now()-interval '15 days',period_end=now()+interval '15 days' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[org,reseller,retail.subscriptionId]);
+ await q("UPDATE paid_value_intervals i SET starts_at=s.period_start,ends_at=s.period_end FROM commercial_subscriptions s WHERE (i.organisation_id,i.seller_id,i.subscription_id)=(s.organisation_id,s.seller_id,s.id) AND s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3",[org,reseller,retail.subscriptionId]);
+ const priorUpgradeBalance=BigInt((await walletState()).balance_units),rUpgrade=await preparePlanChange(resellerCustomer,retail.subscriptionId,resellerHighVersion);assert.equal(rUpgrade.amountMinor,200);assert.equal((await walletState()).reserved_units,'500');
+ const rUpgradeSession=await openTestCheckout(resellerCustomer,rUpgrade.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+rUpgrade.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
+ const rUpgradeEvent=signed({...event,id:'evt_upgrade_'+rUpgrade.id.replaceAll('-',''),account:locked.account,data:{object:{...event.data.object,id:rUpgradeSession.id,amount_total:rUpgrade.amountMinor,payment_intent:'pi_'+rUpgrade.id.replaceAll('-',''),metadata:{plixfen_checkout:rUpgrade.id}}}});
+ assert.equal((await settleStripeTestWebhook(rUpgradeEvent.raw,rUpgradeEvent.signature,secret,timestamp)).status,'settled');assert.equal((await settleStripeTestWebhook(rUpgradeEvent.raw,rUpgradeEvent.signature,secret,timestamp)).status,'duplicate');assert.equal(BigInt((await walletState()).balance_units),priorUpgradeBalance-500n);assert.equal((await walletState()).reserved_units,'0');assert.equal((await resolveDesiredAccess(org,reseller,retail.subscriptionId)).policy.streams,4);
  console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}
