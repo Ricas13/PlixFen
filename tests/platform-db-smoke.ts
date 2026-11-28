@@ -174,7 +174,7 @@ try{
  await q('INSERT INTO plans(organisation_id,seller_id,id) VALUES($1,$2,$3)',[org,seller,highPlan]);
  await q("INSERT INTO plan_versions(organisation_id,seller_id,plan_id,id,version,name,provider,price_minor,currency,duration_days,streams,billing) VALUES($1,$2,$3,$4,1,'Four streams','silo',1000,'GBP',30,4,'one_time')",[org,seller,highPlan,highVersion]);
  await q("INSERT INTO plan_servers VALUES($1,$2,$3,$4,'silo')",[org,seller,highVersion,source]);await q('INSERT INTO plan_libraries VALUES($1,$2,$3,$4)',[org,seller,highVersion,library]);await publishVersion(a,highVersion);
- await assert.rejects(preparePlanChange(u,subscription,highVersion),/change_requires_review/);
+ const prepaidChange=await preparePlanChange(u,subscription,highVersion);assert.ok(prepaidChange.amountMinor>=799&&prepaidChange.amountMinor<=800);await cancelUnlaunchedCheckout(u,prepaidChange.id);
  const secondScope={...u,userId:secondUser};
  const settleQuote=async(scope:typeof u,checkout:{id:string;amountMinor:number})=>{
  const cs=await openTestCheckout(scope,checkout.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+checkout.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));

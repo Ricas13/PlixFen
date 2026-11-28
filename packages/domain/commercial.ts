@@ -30,3 +30,17 @@ export function membershipAllowsSales(agreement:{status:string;mode:string;paidT
 export function activeCustomerCount(rows:readonly {customerId:string;state:string;periodEndMs:number}[],at:number){
  return new Set(rows.filter(r=>r.state==='paid'&&r.periodEndMs>at).map(r=>r.customerId)).size;
 }
+
+// Exact rational arithmetic across prepaid periods and prior paid upgrades.
+// No rounding is performed until the final charge. Paid intervals may overlap
+// only for additional payments on a previously purchased interval.
+export function multiPeriodUpgradeQuote(segments:readonly PaidSegment[],newPeriodPriceMinor:bigint,durationMs:bigint,currency:string,at:bigint,periodEnd:bigint){
+ if(durationMs<=0n||periodEnd<=at||newPeriodPriceMinor<0n||!segments.length||segments.length>100)throw new DomainError('invalid_paid_segment');
+ let value:Fraction={numerator:0n,denominator:1n};
+ const gcd=(a:bigint,b:bigint):bigint=>b===0n?a:gcd(b,a%b);
+ const plus=(a:Fraction,b:Fraction):Fraction=>{const n=a.numerator*b.denominator+b.numerator*a.denominator,d=a.denominator*b.denominator,g=gcd(n,d);return {numerator:n/g,denominator:d/g};};
+ for(const s of segments){if(s.currency!==currency||s.endMs>periodEnd)throw new DomainError('invalid_paid_segment');value=plus(value,remainingPaidValue(s,at));}
+ const next={numerator:newPeriodPriceMinor*(periodEnd-at),denominator:durationMs};
+ const delta=next.numerator*value.denominator-value.numerator*next.denominator,denominator=next.denominator*value.denominator;
+ return {additionalMinor:roundHalfUp({numerator:delta>0n?delta:0n,denominator}),unusedMinor:roundHalfUp({numerator:delta<0n?-delta:0n,denominator})};
+}

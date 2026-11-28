@@ -35,7 +35,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
 - [x] Direct-seller sandbox one-time plan changes: immediate paid upgrade for a single current paid interval, scheduled downgrade applied on paid renewal after expiry; immutable plan history
 - [x] Direct-seller Stripe sandbox recurring checkout, invoice-backed paid periods, cancellation at renewal and capacity reservation; synthetic integration coverage for initial invoice, retry, renewal, failed payment and cancellation
-- [ ] Live recurring checkout, reseller recurring funding and recurring plan changes, prepaid/multi-interval and reseller plan-change execution
+- [x] Direct and membership-reseller one-time prepaid/multi-interval upgrades; single-interval credit-reseller upgrades use locked wholesale rate and proportional incremental credit reservation
+- [ ] Live recurring checkout, reseller recurring funding and recurring plan changes; multi-rate credit-reseller upgrades and zero-charge/unused-value changes
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry
 - [x] Test-mode Stripe cumulative refund reconciliation, duplicate/out-of-order protection, payment history and explicit access review

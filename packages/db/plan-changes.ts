@@ -2,12 +2,13 @@ import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {pool} from './connection.ts';
 import {requireCapacity} from './capacity.ts';
+import {reserveCheckoutFunding,reserveProportionalUpgrade} from './checkout-funding.ts';
 import {catalogue,build} from './storefront.ts';
-import {changeTiming,upgradeQuote} from '../domain/commercial.ts';
+import {changeTiming,multiPeriodUpgradeQuote} from '../domain/commercial.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 async function owned(c:PoolClient,s:Scope,id?:string,lock=false){
  const args=[s.organisationId,s.sellerId,s.userId,...(id?[id]:[])];
- const r=await c.query(`SELECT sub.*,v.name,v.streams,v.duration_days,v.billing,ARRAY(SELECT group_id FROM plan_libraries pl WHERE (pl.organisation_id,pl.seller_id,pl.version_id)=(v.organisation_id,v.seller_id,v.id)) AS groups FROM commercial_subscriptions sub JOIN customer_user_links l USING(organisation_id,seller_id,customer_id) JOIN memberships m ON (m.organisation_id,m.seller_id,m.user_id)=(l.organisation_id,l.seller_id,l.user_id) JOIN sellers seller ON (seller.organisation_id,seller.id)=(sub.organisation_id,sub.seller_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(sub.organisation_id,sub.seller_id,sub.version_id) JOIN media_servers server ON (server.organisation_id,server.id)=(sub.organisation_id,sub.server_id) WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND l.user_id=$3 AND m.role='customer' AND seller.kind='admin' AND v.billing='one_time' AND server.sandbox_only AND sub.state IN ('paid','expired') AND EXISTS(SELECT 1 FROM checkout_intents q JOIN merchant_accounts ma ON (ma.organisation_id,ma.seller_id,ma.id)=(q.organisation_id,q.seller_id,q.merchant_id) WHERE (q.organisation_id,q.seller_id,q.subscription_id)=(sub.organisation_id,sub.seller_id,sub.id) AND q.state='settled' AND ma.test_mode)${id?' AND sub.id=$4':''}${lock?' FOR UPDATE OF sub':''}`,args);
+ const r=await c.query(`SELECT sub.*,v.name,v.streams,v.duration_days,v.billing,ARRAY(SELECT group_id FROM plan_libraries pl WHERE (pl.organisation_id,pl.seller_id,pl.version_id)=(v.organisation_id,v.seller_id,v.id)) AS groups FROM commercial_subscriptions sub JOIN customer_user_links l USING(organisation_id,seller_id,customer_id) JOIN memberships m ON (m.organisation_id,m.seller_id,m.user_id)=(l.organisation_id,l.seller_id,l.user_id) JOIN sellers seller ON (seller.organisation_id,seller.id)=(sub.organisation_id,sub.seller_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(sub.organisation_id,sub.seller_id,sub.version_id) JOIN media_servers server ON (server.organisation_id,server.id)=(sub.organisation_id,sub.server_id) WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND l.user_id=$3 AND m.role='customer' AND seller.kind IN ('admin','reseller') AND v.billing='one_time' AND server.sandbox_only AND sub.state IN ('paid','expired') AND EXISTS(SELECT 1 FROM checkout_intents q JOIN merchant_accounts ma ON (ma.organisation_id,ma.seller_id,ma.id)=(q.organisation_id,q.seller_id,q.merchant_id) WHERE (q.organisation_id,q.seller_id,q.subscription_id)=(sub.organisation_id,sub.seller_id,sub.id) AND q.state='settled' AND ma.test_mode)${id?' AND sub.id=$4':''}${lock?' FOR UPDATE OF sub':''}`,args);
  return r.rows;
 }
 async function choices(c:PoolClient,s:Scope,sub:any){
@@ -33,21 +34,23 @@ export async function preparePlanChange(s:Scope,id:string,target:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');const sub=(await owned(c,s,id,true))[0];if(!sub)throw Error('change_ineligible');await pending(c,s,id);
  const next=(await choices(c,s,sub)).find(p=>p.id===target);if(!next)throw Error('change_ineligible');
  const scheduled=(await c.query("SELECT target_version_id FROM scheduled_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,id])).rows[0];
- const now=Date.now(),end=new Date(sub.period_end).getTime();let amount=next.priceMinor,kind='downgrade_renewal';
+ const now=Date.now(),end=new Date(sub.period_end).getTime();let amount=next.priceMinor,kind='downgrade_renewal';let paidSegments:any[]=[];
  if(now<end){
  if(scheduled||next.timing!=='immediate_after_settlement'||sub.state!=='paid'||end-now<3600000)throw Error('change_ineligible');
  const segments=(await c.query('SELECT i.*,coalesce(r.refunded_minor,0) AS refunded_minor FROM paid_value_intervals i LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(i.organisation_id,i.seller_id,i.payment_id) WHERE i.organisation_id=$1 AND i.seller_id=$2 AND i.subscription_id=$3 AND i.ends_at>now() ORDER BY i.starts_at',[s.organisationId,s.sellerId,id])).rows;
- // Current implementation intentionally rejects prepaid extensions or a second
- // upgrade in the same period. Never consume a future paid interval silently.
- if(segments.length!==1||new Date(segments[0].starts_at).getTime()>now||new Date(segments[0].ends_at).getTime()!==end)throw Error('change_requires_review');
- const seg=segments[0];if(BigInt(seg.refunded_minor)>0n)throw Error('change_requires_review');const quote=upgradeQuote({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(end),paidMinor:BigInt(seg.paid_minor),refundedMinor:BigInt(seg.refunded_minor),currency:seg.currency},BigInt(next.priceMinor),next.currency,BigInt(now));
- if(quote.unusedMinor>0n||quote.additionalMinor<50n)throw Error('change_requires_review');amount=Number(quote.additionalMinor);kind='upgrade';
+ // Require contiguous coverage from now to the promised expiry; additive
+ // payments (previous upgrades) are included in actual remaining cash value.
+ if(!segments.length||segments.length>100||segments.some(x=>BigInt(x.refunded_minor)>0n))throw Error('change_requires_review');
+ let covered=now;for(const seg of segments){const start=new Date(seg.starts_at).getTime(),stop=new Date(seg.ends_at).getTime();if(start>covered)throw Error('change_requires_review');covered=Math.max(covered,stop);}
+ if(covered!==end)throw Error('change_requires_review');paidSegments=segments;
+ const quote=multiPeriodUpgradeQuote(segments.map(seg=>({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(new Date(seg.ends_at).getTime()),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency})),BigInt(next.priceMinor),BigInt(next.durationDays)*86400000n,next.currency,BigInt(now),BigInt(end));
+ if(quote.unusedMinor>0n||quote.additionalMinor<50n||quote.additionalMinor>BigInt(Number.MAX_SAFE_INTEGER))throw Error('change_requires_review');amount=Number(quote.additionalMinor);kind='upgrade';
  }else if(!scheduled||scheduled.target_version_id!==target||next.timing!=='renewal')throw Error('change_ineligible');
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const checkout=randomUUID();const snapshot={oldVersion:sub.version_id,periodEnd:new Date(end).toISOString(),fullPriceMinor:next.priceMinor,quotedAt:new Date(now).toISOString()};
  const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,change_subscription_id,change_kind,change_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id",[s.organisationId,s.sellerId,checkout,sub.customer_id,merchant.rows[0].id,target,sub.server_id,sub.provider,next.name+' — '+kind,amount,next.currency,next.durationDays,id,kind,JSON.stringify(snapshot)]);
- if(!inserted.rowCount)throw Error('checkout_already_pending');await c.query('COMMIT');return {id:checkout,name:next.name,amountMinor:amount,currency:next.currency};
+ if(!inserted.rowCount)throw Error('checkout_already_pending');if(kind==='upgrade')await reserveProportionalUpgrade(c,s,checkout,sub,next,paidSegments,now);else await reserveCheckoutFunding(c,s,checkout,sub.customer_id,target,sub.server_id);await c.query('COMMIT');return {id:checkout,name:next.name,amountMinor:amount,currency:next.currency};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 // Called only within the signed payment settlement transaction. The price,
@@ -60,7 +63,7 @@ export async function applyPaidPlanChange(c:PoolClient,q:any,payment:string){
  const refunds=await c.query("SELECT 1 FROM paid_value_intervals i JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(i.organisation_id,i.seller_id,i.payment_id) WHERE i.organisation_id=$1 AND i.seller_id=$2 AND i.subscription_id=$3 AND i.ends_at>now() AND r.refunded_minor>0",scope);if(refunds.rowCount)throw Error('change_requires_review');
  if(sub.state!=='paid'||new Date(sub.period_end).getTime()<=Date.now())throw Error('change_requires_review');
  await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,q.version_id,snap.fullPriceMinor]);
- await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8)',[scope[0],scope[1],randomUUID(),scope[2],payment,sub.period_end,q.price_minor,q.currency]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$9,$6,$7,$8)',[scope[0],scope[1],randomUUID(),scope[2],payment,sub.period_end,q.price_minor,q.currency,snap.quotedAt]);
  }else{
  const change=await c.query("UPDATE scheduled_plan_changes SET state='applied' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND target_version_id=$4 AND state='scheduled' RETURNING subscription_id",[...scope,q.version_id]);if(!change.rowCount||new Date(sub.period_end).getTime()>Date.now())throw Error('change_requires_review');
  const updated=await c.query("UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5,state='paid',period_start=now(),period_end=now()+($6::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 RETURNING period_start,period_end",[...scope,q.version_id,q.price_minor,q.duration_days]);
