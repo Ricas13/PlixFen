@@ -11,8 +11,10 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Administrative customer records and pending reseller agreements
 - [ ] Live provider discovery validation and Plex/Silo adapters
 - [ ] Provider-specific policy enforcement, account provisioning and reconciliation
-- [ ] Customer authentication and public storefront with verified eligibility
-- [ ] Reseller authentication, onboarding, grants, membership billing
+- [x] Customer/reseller one-time account invitations and scoped read-only portals
+- [x] Admin resource-grant management for reseller servers and libraries
+- [ ] Public storefront with verified eligibility and full customer self-service
+- [ ] Reseller write workflows and membership billing
 - [ ] Real merchant onboarding, signed webhook verification and settlement
 - [ ] Checkout, renewal, cancellation and plan-change execution
 - [ ] Credit reservations, financial reconciliation and refunds

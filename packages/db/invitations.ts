@@ -1,0 +1,32 @@
+import {randomUUID} from 'node:crypto';
+import {pool} from './connection.ts';
+import {token,digest,validPassword,hashPassword} from '../domain/passwords.ts';
+type Actor={organisationId:string;sellerId:string;userId:string};
+export async function issueInvite(actor:Actor,role:string,target:string,emailInput:string){
+ if(!['customer','reseller'].includes(role))throw new Error('invalid_form');
+ const c=await pool.connect();try{await c.query('BEGIN');
+ const membership=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[actor.organisationId,actor.sellerId,actor.userId]);if(!membership.rowCount)throw new Error('invalid_invite');
+ let seller=actor.sellerId,customer:string|null=null,email=emailInput.trim().toLowerCase();
+ if(role==='customer'){const r=await c.query('SELECT email FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[actor.organisationId,seller,target]);if(!r.rowCount)throw new Error('invalid_invite');customer=target;email=r.rows[0].email;}
+ else{const r=await c.query("SELECT 1 FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE",[actor.organisationId,target]);if(!r.rowCount)throw new Error('invalid_invite');seller=target;}
+ if(!/^\S+@\S+\.\S+$/.test(email)||email.length>254)throw new Error('invalid_invite');
+ if((await c.query('SELECT 1 FROM users WHERE email=$1',[email])).rowCount)throw new Error('invalid_invite');
+ if(role==='customer'&&(await c.query('SELECT 1 FROM customer_user_links WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[actor.organisationId,seller,customer])).rowCount)throw new Error('invalid_invite');
+ const raw=token();
+ await c.query('UPDATE account_invitations SET expires_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND email=$3 AND used_at IS NULL',[actor.organisationId,seller,email]);
+ await c.query("INSERT INTO account_invitations(token_hash,organisation_id,seller_id,customer_id,email,role,created_by,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '24 hours')",[digest(raw),actor.organisationId,seller,customer,email,role,actor.userId]);
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'invitation.created',$4)",[actor.organisationId,randomUUID(),actor.userId,JSON.stringify({role,sellerId:seller,customerId:customer})]);await c.query('COMMIT');return raw;
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+export async function redeemInvite(raw:string,password:string){
+ if(!/^[a-f0-9]{64}$/.test(raw)||!validPassword(password))throw new Error('invalid_invite');
+ const c=await pool.connect();try{await c.query('BEGIN');
+ const r=await c.query('SELECT * FROM account_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw new Error('invalid_invite');
+ const i=r.rows[0],uid=randomUUID();const h=await hashPassword(password);
+ const created=await c.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id',[uid,i.email,h]);if(!created.rowCount)throw new Error('invalid_invite');
+ await c.query('INSERT INTO memberships VALUES($1,$2,$3,$4)',[i.organisation_id,i.seller_id,uid,i.role]);
+ if(i.role==='customer'){const linked=await c.query('INSERT INTO customer_user_links VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING customer_id',[i.organisation_id,i.seller_id,i.customer_id,uid]);if(!linked.rowCount)throw new Error('invalid_invite');}
+ await c.query('UPDATE account_invitations SET used_at=now() WHERE token_hash=$1',[digest(raw)]);
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'invitation.redeemed',$4)",[i.organisation_id,randomUUID(),uid,JSON.stringify({role:i.role})]);
+ await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
