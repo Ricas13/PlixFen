@@ -30,7 +30,8 @@ This branch is a development implementation, not production certification. Keep 
 - [ ] New-account onboarding, PayPal and live payment certification
 - [x] Test-mode one-time extensions preserve assignment, original contract terms and non-overlapping paid-value intervals; capacity reservation at checkout
 - [x] Customer pending-checkout resume and cancellation of unlaunched attempts; signed Stripe expiry releases launched reservations
-- [ ] Live checkout, recurring renewal, cancellation and plan-change execution
+- [x] Direct-seller sandbox one-time plan changes: immediate paid upgrade for a single current paid interval, scheduled downgrade applied on paid renewal after expiry; immutable plan history
+- [ ] Live checkout, recurring renewal, cancellation, prepaid/multi-interval and reseller plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [x] Sandbox retail checkout reserves wholesale credits or membership capacity and atomically captures/releases funding with payment settlement or terminal expiry
 - [ ] Production financial reconciliation, refunds and paid upgrades

@@ -1,0 +1,67 @@
+import {randomUUID} from 'node:crypto';
+import type {PoolClient} from 'pg';
+import {pool} from './connection.ts';
+import {catalogue,build} from './storefront.ts';
+import {changeTiming,upgradeQuote} from '../domain/commercial.ts';
+type Scope={organisationId:string;sellerId:string;userId:string};
+async function owned(c:PoolClient,s:Scope,id?:string,lock=false){
+ const args=[s.organisationId,s.sellerId,s.userId,...(id?[id]:[])];
+ const r=await c.query(`SELECT sub.*,v.name,v.streams,v.duration_days,v.billing,ARRAY(SELECT group_id FROM plan_libraries pl WHERE (pl.organisation_id,pl.seller_id,pl.version_id)=(v.organisation_id,v.seller_id,v.id)) AS groups FROM commercial_subscriptions sub JOIN customer_user_links l USING(organisation_id,seller_id,customer_id) JOIN memberships m ON (m.organisation_id,m.seller_id,m.user_id)=(l.organisation_id,l.seller_id,l.user_id) JOIN sellers seller ON (seller.organisation_id,seller.id)=(sub.organisation_id,sub.seller_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(sub.organisation_id,sub.seller_id,sub.version_id) JOIN media_servers server ON (server.organisation_id,server.id)=(sub.organisation_id,sub.server_id) WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND l.user_id=$3 AND m.role='customer' AND seller.kind='admin' AND v.billing='one_time' AND server.sandbox_only AND sub.state IN ('paid','expired') AND EXISTS(SELECT 1 FROM checkout_intents q JOIN merchant_accounts ma ON (ma.organisation_id,ma.seller_id,ma.id)=(q.organisation_id,q.seller_id,q.merchant_id) WHERE (q.organisation_id,q.seller_id,q.subscription_id)=(sub.organisation_id,sub.seller_id,sub.id) AND q.state='settled' AND ma.test_mode)${id?' AND sub.id=$4':''}${lock?' FOR UPDATE OF sub':''}`,args);
+ return r.rows;
+}
+async function choices(c:PoolClient,s:Scope,sub:any){
+ const data=await catalogue(c,s);return Object.values(build(s,data)).flat().filter(p=>p.id!==sub.version_id&&p.billing==='one_time'&&p.currency===sub.currency&&p.priceMinor>0&&p.locations.some(l=>l.serverId===sub.server_id)).map(p=>({...p,timing:changeTiming({streams:sub.streams,libraryGroups:sub.groups},p)})).filter(p=>p.timing==='renewal'||(p.timing==='immediate_after_settlement'&&p.durationDays===sub.duration_days));
+}
+async function pending(c:PoolClient,s:Scope,id:string){const r=await c.query("SELECT 1 FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND state='pending' AND (extension_of=$3 OR change_subscription_id=$3)",[s.organisationId,s.sellerId,id]);if(r.rowCount)throw Error('change_already_pending');}
+export async function planChangeChoices(s:Scope){
+ const c=await pool.connect();try{const subs=await owned(c,s);return await Promise.all(subs.map(async sub=>{
+ const scheduled=(await c.query("SELECT sc.target_version_id,v.name FROM scheduled_plan_changes sc JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(sc.organisation_id,sc.seller_id,sc.target_version_id) WHERE sc.organisation_id=$1 AND sc.seller_id=$2 AND sc.subscription_id=$3 AND sc.state='scheduled'",[s.organisationId,s.sellerId,sub.id])).rows[0];
+ const expired=new Date(sub.period_end).getTime()<=Date.now();
+ return {id:String(sub.id),name:String(sub.name),expired,scheduled:scheduled?{version:String(scheduled.target_version_id),name:String(scheduled.name)}:null,choices:!expired&&!scheduled?await choices(c,s,sub):[]};
+ }));}finally{c.release();}
+}
+export async function scheduleDowngrade(s:Scope,id:string,target:string){
+ const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');const sub=(await owned(c,s,id,true))[0];if(!sub||sub.state!=='paid'||new Date(sub.period_end).getTime()<=Date.now())throw Error('change_ineligible');await pending(c,s,id);
+ const next=(await choices(c,s,sub)).find(p=>p.id===target&&p.timing==='renewal');if(!next)throw Error('change_ineligible');
+ await c.query("INSERT INTO scheduled_plan_changes(organisation_id,seller_id,subscription_id,target_version_id,state) VALUES($1,$2,$3,$4,'scheduled') ON CONFLICT(organisation_id,seller_id,subscription_id) DO UPDATE SET target_version_id=excluded.target_version_id,state='scheduled',scheduled_at=now()",[s.organisationId,s.sellerId,id,target]);
+ await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+export async function cancelScheduledDowngrade(s:Scope,id:string){const c=await pool.connect();try{await c.query('BEGIN');if(!(await owned(c,s,id,true)).length)throw Error('change_ineligible');await pending(c,s,id);const r=await c.query("UPDATE scheduled_plan_changes SET state='cancelled' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,id]);if(!r.rowCount)throw Error('no_scheduled_change');await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
+export async function preparePlanChange(s:Scope,id:string,target:string){
+ const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');const sub=(await owned(c,s,id,true))[0];if(!sub)throw Error('change_ineligible');await pending(c,s,id);
+ const next=(await choices(c,s,sub)).find(p=>p.id===target);if(!next)throw Error('change_ineligible');
+ const scheduled=(await c.query("SELECT target_version_id FROM scheduled_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,id])).rows[0];
+ const now=Date.now(),end=new Date(sub.period_end).getTime();let amount=next.priceMinor,kind='downgrade_renewal';
+ if(now<end){
+ if(scheduled||next.timing!=='immediate_after_settlement'||sub.state!=='paid'||end-now<3600000)throw Error('change_ineligible');
+ const segments=(await c.query('SELECT * FROM paid_value_intervals WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND ends_at>now() ORDER BY starts_at',[s.organisationId,s.sellerId,id])).rows;
+ // Current implementation intentionally rejects prepaid extensions or a second
+ // upgrade in the same period. Never consume a future paid interval silently.
+ if(segments.length!==1||new Date(segments[0].starts_at).getTime()>now||new Date(segments[0].ends_at).getTime()!==end)throw Error('change_requires_review');
+ const seg=segments[0],quote=upgradeQuote({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(end),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency},BigInt(next.priceMinor),next.currency,BigInt(now));
+ if(quote.unusedMinor>0n||quote.additionalMinor<50n)throw Error('change_requires_review');amount=Number(quote.additionalMinor);kind='upgrade';
+ }else if(!scheduled||scheduled.target_version_id!==target||next.timing!=='renewal')throw Error('change_ineligible');
+ const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
+ const checkout=randomUUID();const snapshot={oldVersion:sub.version_id,periodEnd:new Date(end).toISOString(),fullPriceMinor:next.priceMinor,quotedAt:new Date(now).toISOString()};
+ const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,change_subscription_id,change_kind,change_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id",[s.organisationId,s.sellerId,checkout,sub.customer_id,merchant.rows[0].id,target,sub.server_id,sub.provider,next.name+' — '+kind,amount,next.currency,next.durationDays,id,kind,JSON.stringify(snapshot)]);
+ if(!inserted.rowCount)throw Error('checkout_already_pending');await c.query('COMMIT');return {id:checkout,name:next.name,amountMinor:amount,currency:next.currency};
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+// Called only within the signed payment settlement transaction. The price,
+// source contract and expiry are frozen at checkout creation.
+export async function applyPaidPlanChange(c:PoolClient,q:any,payment:string){
+ const scope=[q.organisation_id,q.seller_id,q.change_subscription_id],snap=q.change_snapshot;
+ const r=await c.query('SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',scope);const sub=r.rows[0];
+ if(!sub||sub.version_id!==snap.oldVersion||sub.customer_id!==q.customer_id||sub.server_id!==q.server_id||sub.currency!==q.currency||new Date(sub.period_end).toISOString()!==snap.periodEnd||!['paid','expired'].includes(sub.state))throw Error('change_requires_review');
+ if(q.change_kind==='upgrade'){
+ if(sub.state!=='paid'||new Date(sub.period_end).getTime()<=Date.now())throw Error('change_requires_review');
+ await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,q.version_id,snap.fullPriceMinor]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,now(),$6,$7,$8)',[scope[0],scope[1],randomUUID(),scope[2],payment,sub.period_end,q.price_minor,q.currency]);
+ }else{
+ const change=await c.query("UPDATE scheduled_plan_changes SET state='applied' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND target_version_id=$4 AND state='scheduled' RETURNING subscription_id",[...scope,q.version_id]);if(!change.rowCount||new Date(sub.period_end).getTime()>Date.now())throw Error('change_requires_review');
+ const updated=await c.query("UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5,state='paid',period_start=now(),period_end=now()+($6::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 RETURNING period_start,period_end",[...scope,q.version_id,q.price_minor,q.duration_days]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[scope[0],scope[1],randomUUID(),scope[2],payment,updated.rows[0].period_start,updated.rows[0].period_end,q.price_minor,q.currency]);
+ }
+ await c.query('INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[scope[0],scope[1],randomUUID(),scope[2],sub.version_id,q.version_id,payment,q.change_kind]);
+}

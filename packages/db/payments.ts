@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseStripeTestExpiry,parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
 import {reserveCheckoutFunding,finalizeCheckoutFunding} from './checkout-funding.ts';
+import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 async function requireCapacity(c:PoolClient,org:string,server:string,seller:string,customer:string){
@@ -40,6 +41,7 @@ export async function prepareTestExtension(s:Scope,subscription:string){
  WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND sub.id=$3 AND l.user_id=$4 AND mb.role='customer' AND seller.kind IN ('admin','reseller')
  AND sub.state='paid' AND sub.period_end>now() AND v.billing='one_time' AND m.sandbox_only AND sub.price_minor>0 FOR UPDATE OF sub`,[s.organisationId,s.sellerId,subscription,s.userId]);
  if(!r.rowCount)throw Error('extension_ineligible');const sub=r.rows[0];
+ const scheduled=await c.query("SELECT 1 FROM scheduled_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,subscription]);if(scheduled.rowCount)throw Error('scheduled_change_pending');
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const id=randomUUID();
@@ -76,10 +78,11 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  if(existing.rowCount){if(existing.rows[0].external_payment_id!==evidence.paymentId||q.state!=='settled')throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
  if(q.state!=='pending')throw Error('settlement_requires_review');
  await finalizeCheckoutFunding(c,m.organisation_id,m.seller_id,q.id,'capture');
- const payment=randomUUID(),sub=q.extension_of??randomUUID(),job=randomUUID();
+ const payment=randomUUID(),sub=q.extension_of??q.change_subscription_id??randomUUID(),job=randomUUID();
  const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind]);if(!event.rowCount)throw Error('settlement_event_conflict');
  await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,m.id,q.id,evidence.paymentId,q.price_minor,q.currency]);
- if(q.extension_of){
+ if(q.change_subscription_id){await applyPaidPlanChange(c,q,payment);}
+ else if(q.extension_of){
  const current=await c.query("SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE",[...scope,sub]);const existing=current.rows[0];
  if(!existing||!['paid','expired'].includes(existing.state)||existing.customer_id!==q.customer_id||existing.version_id!==q.version_id||existing.server_id!==q.server_id||existing.currency!==q.currency)throw Error('extension_requires_review');
  const extended=await c.query("UPDATE commercial_subscriptions SET state='paid',period_end=greatest(period_end,now())+($4::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 RETURNING period_end",[...scope,sub,q.duration_days]);
