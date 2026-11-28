@@ -25,6 +25,28 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+  worker:
+    build: .
+    init: true
+    restart: unless-stopped
+    command: ["npm","run","worker"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: plixfen
+      PGUSER: plixfen
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      MEDIA_ALLOWED_ORIGINS: "${MEDIA_ALLOWED_ORIGINS:-}"
+      MEDIA_ENCRYPTION_KEY: "${MEDIA_ENCRYPTION_KEY:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
   postgres:
     image: postgres:16
     restart: unless-stopped

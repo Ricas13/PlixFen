@@ -1,0 +1,28 @@
+import {pool,migrate} from '../../packages/db/connection.ts';
+import {refreshServer} from '../../packages/db/media.ts';
+import {resolveDesiredAccess} from '../../packages/db/operations.ts';
+import {finalizeCreditHold} from '../../packages/db/credit-holds.ts';
+import {claimJob,finishJob} from '../../packages/db/jobs.ts';
+await migrate();
+let stopping=false;
+process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
+async function sweep(){
+ const lock=await pool.connect();try{
+ const acquired=await lock.query('SELECT pg_try_advisory_lock(183761444) AS acquired');if(!acquired.rows[0].acquired)return;
+ await pool.query("INSERT INTO worker_heartbeats VALUES('operations',now(),'running') ON CONFLICT(worker_name) DO UPDATE SET last_seen_at=now(),status='running'");
+ await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
+ await pool.query("UPDATE provider_jobs SET state='failed',lease_token=NULL,lease_until=NULL,last_error='attempts_exhausted' WHERE state='running' AND attempts>=8 AND lease_until<=now()");
+ const expired=await pool.query("SELECT organisation_id,seller_id,operation_key FROM credit_holds WHERE state='reserved' AND expires_at<=now() ORDER BY expires_at LIMIT 100");
+ for(const row of expired.rows)try{await finalizeCreditHold({organisationId:row.organisation_id,sellerId:row.seller_id},row.operation_key,'release');}catch{console.warn('Credit hold release needs review');}
+ const servers=await pool.query("SELECT organisation_id,id FROM media_servers WHERE encrypted_api_key IS NOT NULL AND (last_discovery_attempt_at IS NULL OR last_discovery_attempt_at<now()-interval '1 hour') ORDER BY last_discovery_attempt_at NULLS FIRST LIMIT 3");
+ for(const server of servers.rows){await pool.query('UPDATE media_servers SET last_discovery_attempt_at=now() WHERE organisation_id=$1 AND id=$2',[server.organisation_id,server.id]);try{await refreshServer({organisationId:server.organisation_id,userId:null},server.id);}catch{console.warn('Provider discovery needs review');}}
+ const job=await claimJob('sandbox_reconcile');if(job){try{await resolveDesiredAccess(job.organisation_id,job.seller_id,job.payload.subscriptionId);await finishJob(job.lease_token,true);}catch{await finishJob(job.lease_token,false,'desired_access_failed');}}
+ // Recompute desired policy after temporary overrides or membership expiry.
+ // Never treat this as external provisioning or successful suspension.
+ const due=await pool.query("SELECT s.organisation_id,s.seller_id,s.id FROM commercial_subscriptions s LEFT JOIN desired_access d ON (d.organisation_id,d.seller_id,d.subscription_id)=(s.organisation_id,s.seller_id,s.id) WHERE d.updated_at IS NULL OR d.updated_at<now()-interval '1 minute' ORDER BY d.updated_at NULLS FIRST LIMIT 100");
+ for(const row of due.rows)try{await resolveDesiredAccess(row.organisation_id,row.seller_id,row.id);}catch{console.warn('Desired-access reconciliation needs review');}
+ await pool.query("UPDATE worker_heartbeats SET last_seen_at=now(),status='idle' WHERE worker_name='operations'");
+ }finally{await lock.query('SELECT pg_advisory_unlock(183761444)').catch(()=>{});lock.release();}
+}
+while(!stopping){try{await sweep();}catch{console.error('Operations sweep failed');}if(!stopping)await new Promise(resolve=>setTimeout(resolve,15000));}
+await pool.end();

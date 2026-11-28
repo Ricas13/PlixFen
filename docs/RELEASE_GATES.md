@@ -24,7 +24,10 @@ This branch is a development implementation, not production certification. Keep 
 - [ ] Checkout, renewal, cancellation and plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [ ] Checkout wiring of credit reservations, financial reconciliation and refunds
-- [ ] Bulk migration execution and rollback
+- [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks
+- [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
+- [x] Docker operations worker for expiry, discovery refresh and desired-state updates
+- [ ] Live bulk migration cutover and rollback; paid credit upgrade execution and real provider reconciliation
 - [ ] MFA, recovery, least privilege, independent tenancy penetration tests
 - [ ] Notification integrations, platform billing, backups and observability
 - [ ] Live end-to-end and legal/commercial certification
