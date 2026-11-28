@@ -42,7 +42,8 @@ This branch is a development implementation, not production certification. Keep 
 - [ ] Live bulk migration cutover and rollback; paid credit upgrade execution and real provider reconciliation
 - [x] Optional authenticator MFA, replay-resistant codes and single-use recovery codes
 - [x] Explicit platform operator onboarding, isolated new tenants and daily active-paid-customer usage snapshots
-- [ ] Password reset email, enforced privileged MFA policy, least-privilege database roles and independent penetration tests
+- [x] Opt-in TLS SMTP password reset delivery, hashed one-use links, retained MFA and session invalidation; authenticated password changes
+- [ ] Enforced privileged MFA policy, least-privilege database roles and independent penetration tests
 - [ ] Notification integrations, platform billing, backups and observability
 - [ ] Live end-to-end and legal/commercial certification
 

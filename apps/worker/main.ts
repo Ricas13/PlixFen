@@ -1,3 +1,4 @@
+import {deliverPasswordResets} from '../../packages/db/password-reset.ts';
 import {expireUnlaunchedFundedCheckouts} from '../../packages/db/checkout-funding.ts';
 import {snapshotPlatformUsage} from '../../packages/db/platform.ts';
 import {pool,migrate} from '../../packages/db/connection.ts';
@@ -14,6 +15,7 @@ async function sweep(){
  await pool.query("INSERT INTO worker_heartbeats VALUES('operations',now(),'running') ON CONFLICT(worker_name) DO UPDATE SET last_seen_at=now(),status='running'");
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
  await pool.query('DELETE FROM stripe_connect_states WHERE expires_at<=now()');
+ await deliverPasswordResets();
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state='paid' AND period_end<=now()");
  await snapshotPlatformUsage();
