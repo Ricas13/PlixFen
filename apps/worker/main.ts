@@ -1,3 +1,4 @@
+import {generateClosedPlatformStatements} from '../../packages/db/platform-billing.ts';
 import {queuePaymentNotices,processNotifications} from '../../packages/db/notifications.ts';
 import {processSandboxMigration} from '../../packages/db/migration-execution.ts';
 import {deliverPasswordResets} from '../../packages/db/password-reset.ts';
@@ -23,6 +24,7 @@ async function sweep(){
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state='paid' AND period_end<=now()");
  await snapshotPlatformUsage();
+ await generateClosedPlatformStatements();
  await expireUnlaunchedFundedCheckouts();
  await pool.query("UPDATE provider_jobs SET state='failed',lease_token=NULL,lease_until=NULL,last_error='attempts_exhausted' WHERE state='running' AND attempts>=8 AND lease_until<=now()");
  const expired=await pool.query("SELECT organisation_id,seller_id,operation_key FROM credit_holds WHERE state='reserved' AND expires_at<=now() ORDER BY expires_at LIMIT 100");
