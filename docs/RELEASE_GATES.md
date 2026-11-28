@@ -20,7 +20,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Test-mode Stripe direct-charge adapter, signature verification and atomic one-time settlement (no public live checkout)
 - [ ] Merchant onboarding, PayPal and live payment certification
 - [ ] Checkout, renewal, cancellation and plan-change execution
-- [ ] Credit reservations, financial reconciliation and refunds
+- [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
+- [ ] Checkout wiring of credit reservations, financial reconciliation and refunds
 - [ ] Bulk migration execution and rollback
 - [ ] MFA, recovery, least privilege, independent tenancy penetration tests
 - [ ] Notification integrations, platform billing, backups and observability
