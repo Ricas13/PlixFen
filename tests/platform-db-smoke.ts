@@ -4,9 +4,12 @@ import {pool,migrate} from '../packages/db/connection.ts';
 import {prepareTestCheckout,openTestCheckout,settleStripeTestWebhook,configureStripeTestMerchant} from '../packages/db/payments.ts';
 import {publishVersion,publicCatalogue} from '../packages/db/storefront.ts';
 import {saveOverride,createMigrationPreview,latestMigrationPreview,resolveDesiredAccess} from '../packages/db/operations.ts';
+import {reconcileSandboxSilo,revealSandboxCredentials} from '../packages/db/sandbox-delivery.ts';
+import {encryptCredential} from '../packages/domain/media-discovery.ts';
 import {saveWholesaleRule} from '../packages/db/wholesale.ts';
 import {applyCredit} from '../packages/db/ledger.ts';
 import {reserveCredits,finalizeCreditHold} from '../packages/db/credit-holds.ts';
+process.env.ENABLE_PROVIDER_SANDBOX='true';process.env.MEDIA_SANDBOX_ORIGINS='https://media.example.test';process.env.MEDIA_ALLOWED_ORIGINS='https://media.example.test';process.env.MEDIA_ENCRYPTION_KEY='a'.repeat(64);
 await migrate();
 const org=randomUUID(),seller=randomUUID(),admin=randomUUID(),user=randomUUID(),customer=randomUUID(),source=randomUUID(),destination=randomUUID(),library=randomUUID(),plan=randomUUID(),version=randomUUID(),reseller=randomUUID(),secret='whsec_test_fixture';
 const a={organisationId:org,sellerId:seller,userId:admin,role:'admin'},u={organisationId:org,sellerId:seller,userId:user};
@@ -19,7 +22,7 @@ try{
  await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[org,seller,customer,user+'@example.test','Synthetic customer']);
  await q('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,seller,customer,user]);
  for(const [id,location,external] of [[source,'London','lib1'],[destination,'Dubai','lib2']]){
- await q("INSERT INTO media_servers(organisation_id,id,provider,location,available,stream_limit_verified,last_discovery_at,max_active_customers) VALUES($1,$2,'silo',$3,true,true,now(),100)",[org,id,location]);
+ await q("INSERT INTO media_servers(organisation_id,id,provider,location,available,stream_limit_verified,last_discovery_at,max_active_customers,sandbox_only,customer_url) VALUES($1,$2,'silo',$3,true,true,now(),100,true,'https://media.example.test')",[org,id,location]);
  await q('INSERT INTO discovered_libraries(organisation_id,server_id,external_id,name) VALUES($1,$2,$3,$4)',[org,id,external,'Movies']);
  }
  await q('INSERT INTO library_groups VALUES($1,$2,$3)',[org,library,'Movies']);
@@ -43,6 +46,18 @@ try{
  assert.equal((await settleStripeTestWebhook(valid.raw,valid.signature,secret,timestamp)).status,'duplicate');
  const payments=await q('SELECT count(*) FROM payment_transactions WHERE organisation_id=$1',[org]);assert.equal(payments.rows[0].count,'1');
  const desired=await resolveDesiredAccess(org,seller,subscription);assert.equal(desired.policy.enabled,true);assert.equal(desired.state,'blocked_certification');
+ await q("UPDATE media_servers SET base_url='https://media.example.test',encrypted_api_key=$3,last_discovery_attempt_at=now() WHERE organisation_id=$1 AND id=$2",[org,source,encryptCredential('mock-key','a'.repeat(64),org+':'+source)]);
+ let remote:any=null,creates=0;const mock:typeof fetch=async(input,init)=>{const method=init?.method;const path=new URL(String(input)).pathname;
+ if(method==='POST'&&path==='/api/v2/admin/users'){creates++;const body=JSON.parse(String(init?.body));assert.deepEqual(body.library_ids,[]);remote={id:'42',username:body.username,role:'user',is_owner:false,enabled:true,max_streams:1,library_ids:[]};return Response.json({id:'42'},{status:201});}
+ if(method==='GET')return Response.json(remote,{headers:{ETag:'"mock"'}});
+ if(method==='PUT'){assert.equal(new Headers(init?.headers).get('If-Match'),'"mock"');remote={...remote,...JSON.parse(String(init?.body))};return new Response(null,{status:204});}throw Error('unexpected provider call');};
+ assert.equal((await reconcileSandboxSilo(org,seller,subscription,mock)).state,'verified');assert.equal(creates,1);assert.equal(remote.enabled,true);assert.deepEqual(remote.library_ids,['lib1']);
+ assert.equal((await reconcileSandboxSilo(org,seller,subscription,mock)).state,'verified');assert.equal(creates,1);
+ const credentials=await revealSandboxCredentials(u,subscription);assert.equal(credentials.username,'plixfen_'+subscription.replaceAll('-',''));assert.ok(credentials.password.length>=24);await assert.rejects(revealSandboxCredentials(u,subscription),/credentials_unavailable/);
+ await q("INSERT INTO subscription_access_holds(organisation_id,seller_id,subscription_id,source,source_key,reason) VALUES($1,$2,$3,'test','hold','fixture')",[org,seller,subscription]);
+ assert.equal((await reconcileSandboxSilo(org,seller,subscription,mock)).state,'suspended');assert.equal(remote.enabled,false);assert.deepEqual(remote.library_ids,[]);
+ await q("UPDATE subscription_access_holds SET released_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",[org,seller,subscription]);
+ assert.equal((await reconcileSandboxSilo(org,seller,subscription,mock)).state,'verified');
  await saveOverride(a,subscription,4,null,1,'Synthetic upgrade');const override=await resolveDesiredAccess(org,seller,subscription);assert.equal(override.policy.streams,4);
  await assert.rejects(saveOverride(a,subscription,5,null,1,'Overlapping'),/overlapping_overrides/);
  await createMigrationPreview(a,source,destination);const preview=await latestMigrationPreview(org,seller);assert.equal(preview?.items[0]?.state,'eligible');

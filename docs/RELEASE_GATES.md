@@ -12,7 +12,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Silo and Plex read-only discovery adapters (mock-tested, not certified)
 - [x] Silo guarded policy and restricted account creation primitives; Emby policy write/readback primitives
 - [ ] Live provider discovery and playback enforcement certification; remaining provisioning adapters
-- [ ] Provider-specific policy enforcement, account provisioning and reconciliation
+- [x] Opt-in test-only Silo account creation, guarded reconciliation, readback, suspension and one-time temporary credentials (mock integration, not live certification)
+- [ ] Production provider-specific policy enforcement, remaining account provisioning adapters and live reconciliation
 - [x] Customer/reseller one-time account invitations and scoped read-only portals
 - [x] Admin resource-grant management for reseller servers and libraries
 - [x] Public storefront and publication gate, without checkout

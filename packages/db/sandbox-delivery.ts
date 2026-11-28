@@ -1,0 +1,83 @@
+import {randomBytes} from 'node:crypto';
+import {pool} from './connection.ts';
+import {resolveDesiredAccess} from './operations.ts';
+import {baseUrl,decryptCredential,encryptCredential} from '../domain/media-discovery.ts';
+import {createRestrictedSiloIdentity,applyVerifiedPolicy} from '../domain/provider-policy.ts';
+type Scope={organisationId:string;sellerId:string;userId:string};
+const context=(org:string,seller:string,id:string)=>'sandbox-password:'+org+':'+seller+':'+id;
+const key=()=>process.env.MEDIA_ENCRYPTION_KEY??'';
+const origins=(name:string)=>(process.env[name]??'').split(',').map(x=>x.trim()).filter(Boolean);
+async function state(org:string,seller:string,id:string,value:string){await pool.query('UPDATE desired_access SET delivery_state=$4,updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,id,value]);return {state:value};}
+export async function reconcileSandboxSilo(org:string,seller:string,id:string,fetcher:typeof fetch=fetch){
+ const lock=await pool.connect();const lockKey='sandbox-delivery:'+org+':'+seller+':'+id;let locked=false;
+ try{
+ const l=await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS acquired',[lockKey]);locked=Boolean(l.rows[0].acquired);if(!locked)return {state:'pending'};
+ const desired=await resolveDesiredAccess(org,seller,id);
+ // Only opt-in test servers and settled sandbox payments. No real access can
+ // result from a Stripe test payment on a normal commercial server.
+ if(process.env.ENABLE_PROVIDER_SANDBOX!=='true')return {state:desired.state};
+ const r=await pool.query(`SELECT s.server_id,c.email,m.base_url,m.encrypted_api_key,m.available,m.stream_limit_verified,m.last_discovery_at,m.customer_url,m.sandbox_only,m.provider
+ FROM commercial_subscriptions s JOIN customer_accounts c ON (c.organisation_id,c.seller_id,c.id)=(s.organisation_id,s.seller_id,s.customer_id)
+ JOIN media_servers m ON (m.organisation_id,m.id)=(s.organisation_id,s.server_id)
+ JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.subscription_id)=(s.organisation_id,s.seller_id,s.id)
+ JOIN merchant_accounts a ON (a.organisation_id,a.seller_id,a.id)=(q.organisation_id,q.seller_id,q.merchant_id)
+ WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3 AND q.state='settled' AND a.test_mode`,[org,seller,id]);
+ if(r.rowCount!==1)return {state:desired.state};const target=r.rows[0];
+ if(!target.sandbox_only||target.provider!=='silo'||!target.base_url||!target.encrypted_api_key||!target.customer_url)return state(org,seller,id,'blocked_configuration');
+ const allowed=origins('MEDIA_SANDBOX_ORIGINS').filter(o=>origins('MEDIA_ALLOWED_ORIGINS').includes(o));try{baseUrl(target.base_url,allowed);}catch{return state(org,seller,id,'blocked_configuration');}
+ const cfg={provider:'silo' as const,url:target.base_url as string,apiKey:decryptCredential(target.encrypted_api_key,key(),org+':'+target.server_id),allowedOrigins:allowed,expectedUsername:'plixfen_'+id.replaceAll('-','')};
+ const scope=[org,seller,id];
+ let assignment=(await pool.query('SELECT * FROM sandbox_assignments WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',scope)).rows[0];
+ if(assignment&&assignment.server_id!==target.server_id)return state(org,seller,id,'needs_review');
+ if(assignment?.state==='creating'){await pool.query("UPDATE sandbox_assignments SET state='needs_review' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope);return state(org,seller,id,'needs_review');}
+ if(assignment?.state==='needs_review'&&!assignment.external_user_id)return state(org,seller,id,'needs_review');
+ const certified=target.available&&target.stream_limit_verified&&target.last_discovery_at&&Date.now()-new Date(target.last_discovery_at).getTime()<86400000;
+ const allowEnable=Boolean(certified&&desired.policy.enabled&&!desired.policy.missing.length);
+ if(!assignment){
+  if(!allowEnable)return state(org,seller,id,certified?'blocked_configuration':'blocked_certification');
+  const secret=randomBytes(24).toString('base64url');
+  await pool.query("INSERT INTO sandbox_assignments(organisation_id,seller_id,subscription_id,server_id,username,password_box,state) VALUES($1,$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING",[...scope,target.server_id,cfg.expectedUsername,encryptCredential(secret,key(),context(org,seller,id))]);
+  assignment=(await pool.query('SELECT * FROM sandbox_assignments WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',scope)).rows[0];
+ }
+ if(!assignment.external_user_id){
+  if(!allowEnable)return state(org,seller,id,'blocked_certification');
+  const claimed=await pool.query("UPDATE sandbox_assignments SET state='creating',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='pending' RETURNING password_box",scope);if(!claimed.rowCount)return state(org,seller,id,'needs_review');
+  try{
+   const externalId=await createRestrictedSiloIdentity(cfg,{username:cfg.expectedUsername,email:target.email,password:decryptCredential(claimed.rows[0].password_box,key(),context(org,seller,id))},fetcher);
+   await pool.query("UPDATE sandbox_assignments SET external_user_id=$4,state='staged',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='creating'",[...scope,externalId]);
+   assignment={...assignment,external_user_id:externalId,state:'staged'};
+  }catch{await pool.query("UPDATE sandbox_assignments SET state='needs_review',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope);return state(org,seller,id,'needs_review');}
+ }
+ try{
+  // Fresh desired state before applying access. On any lost prerequisite,
+  // disable an already managed account instead of claiming convergence.
+  const fresh=await resolveDesiredAccess(org,seller,id);
+  const current=await pool.query('SELECT available,stream_limit_verified,last_discovery_at,sandbox_only,encrypted_api_key FROM media_servers WHERE organisation_id=$1 AND id=$2',[org,target.server_id]);
+  const live=current.rows[0];if(!live||live.encrypted_api_key!==target.encrypted_api_key||!live.sandbox_only)return state(org,seller,id,'needs_review');
+  const enable=Boolean(live.available&&live.stream_limit_verified&&live.last_discovery_at&&Date.now()-new Date(live.last_discovery_at).getTime()<86400000&&fresh.policy.enabled&&!fresh.policy.missing.length);
+  const observed=await applyVerifiedPolicy(cfg,assignment.external_user_id,{enabled:enable,streams:fresh.policy.streams,libraryIds:enable?fresh.policy.libraryIds:[]},fetcher);
+  const delivery=enable?'verified':'suspended';
+  await pool.query('UPDATE sandbox_assignments SET state=$4,observed_policy=$5,updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[...scope,delivery,JSON.stringify(observed)]);
+  return state(org,seller,id,delivery);
+ }catch{await pool.query("UPDATE sandbox_assignments SET state='needs_review',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope);return state(org,seller,id,'needs_review');}
+ }finally{if(locked)await lock.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[lockKey]).catch(()=>{});lock.release();}
+}
+export async function customerDeliveryStatus(s:Scope){
+ const r=await pool.query(`SELECT a.subscription_id,a.state,a.password_box IS NOT NULL AS has_password,v.name FROM sandbox_assignments a
+ JOIN commercial_subscriptions sub ON (sub.organisation_id,sub.seller_id,sub.id)=(a.organisation_id,a.seller_id,a.subscription_id)
+ JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(sub.organisation_id,sub.seller_id,sub.customer_id)
+ JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(sub.organisation_id,sub.seller_id,sub.version_id)
+ WHERE a.organisation_id=$1 AND a.seller_id=$2 AND l.user_id=$3`,[s.organisationId,s.sellerId,s.userId]);
+ return r.rows.map(x=>({subscriptionId:String(x.subscription_id),state:String(x.state),plan:String(x.name),canReveal:x.state==='verified'&&x.has_password===true}));
+}
+export async function revealSandboxCredentials(s:Scope,id:string){
+ const c=await pool.connect();try{await c.query('BEGIN');
+ const r=await c.query(`SELECT a.username,a.password_box,m.customer_url FROM sandbox_assignments a
+ JOIN commercial_subscriptions sub ON (sub.organisation_id,sub.seller_id,sub.id)=(a.organisation_id,a.seller_id,a.subscription_id)
+ JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(sub.organisation_id,sub.seller_id,sub.customer_id)
+ JOIN media_servers m ON (m.organisation_id,m.id)=(a.organisation_id,a.server_id)
+ WHERE a.organisation_id=$1 AND a.seller_id=$2 AND a.subscription_id=$3 AND l.user_id=$4 AND a.state='verified' AND a.password_box IS NOT NULL AND sub.state='paid' AND sub.period_end>now() AND m.sandbox_only FOR UPDATE OF a`,[s.organisationId,s.sellerId,id,s.userId]);
+ if(!r.rowCount)throw Error('credentials_unavailable');const row=r.rows[0];
+ const password=decryptCredential(row.password_box,key(),context(s.organisationId,s.sellerId,id));await c.query('UPDATE sandbox_assignments SET password_box=NULL WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[s.organisationId,s.sellerId,id]);await c.query('COMMIT');return {username:String(row.username),password,url:String(row.customer_url)};
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}

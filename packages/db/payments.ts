@@ -9,6 +9,7 @@ export async function prepareTestCheckout(s:Scope,version:string,server:string){
  const data=await catalogue(c,s);if(data.reseller)throw Error('reseller_settlement_not_enabled');
  const product=Object.values(build(s,data)).flat().find(p=>p.id===version&&p.locations.some(l=>l.serverId===server));
  if(!product||product.billing!=='one_time'||product.priceMinor<=0)throw Error('checkout_ineligible');
+ const target=await c.query('SELECT 1 FROM media_servers WHERE organisation_id=$1 AND id=$2 AND sandbox_only',[s.organisationId,server]);if(!target.rowCount)throw Error('checkout_ineligible');
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const customer=membership.rows[0].customer_id,id=randomUUID();
  await c.query("UPDATE checkout_intents SET state='expired' WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND state='pending' AND expires_at<=now() AND external_session_id IS NULL",[s.organisationId,s.sellerId,customer]);
