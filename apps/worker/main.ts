@@ -1,3 +1,4 @@
+import {snapshotPlatformUsage} from '../../packages/db/platform.ts';
 import {pool,migrate} from '../../packages/db/connection.ts';
 import {refreshServer} from '../../packages/db/media.ts';
 import {resolveDesiredAccess} from '../../packages/db/operations.ts';
@@ -11,6 +12,8 @@ async function sweep(){
  const acquired=await lock.query('SELECT pg_try_advisory_lock(183761444) AS acquired');if(!acquired.rows[0].acquired)return;
  await pool.query("INSERT INTO worker_heartbeats VALUES('operations',now(),'running') ON CONFLICT(worker_name) DO UPDATE SET last_seen_at=now(),status='running'");
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
+ await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
+ await snapshotPlatformUsage();
  await pool.query("UPDATE provider_jobs SET state='failed',lease_token=NULL,lease_until=NULL,last_error='attempts_exhausted' WHERE state='running' AND attempts>=8 AND lease_until<=now()");
  const expired=await pool.query("SELECT organisation_id,seller_id,operation_key FROM credit_holds WHERE state='reserved' AND expires_at<=now() ORDER BY expires_at LIMIT 100");
  for(const row of expired.rows)try{await finalizeCreditHold({organisationId:row.organisation_id,sellerId:row.seller_id},row.operation_key,'release');}catch{console.warn('Credit hold release needs review');}

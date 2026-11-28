@@ -29,7 +29,9 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
 - [x] Docker operations worker for expiry, discovery refresh and desired-state updates
 - [ ] Live bulk migration cutover and rollback; paid credit upgrade execution and real provider reconciliation
-- [ ] MFA, recovery, least privilege, independent tenancy penetration tests
+- [x] Optional authenticator MFA, replay-resistant codes and single-use recovery codes
+- [x] Explicit platform operator onboarding, isolated new tenants and daily active-paid-customer usage snapshots
+- [ ] Password reset email, enforced privileged MFA policy, least-privilege database roles and independent penetration tests
 - [ ] Notification integrations, platform billing, backups and observability
 - [ ] Live end-to-end and legal/commercial certification
 
