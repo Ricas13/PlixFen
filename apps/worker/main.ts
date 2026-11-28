@@ -13,6 +13,7 @@ async function sweep(){
  await pool.query("INSERT INTO worker_heartbeats VALUES('operations',now(),'running') ON CONFLICT(worker_name) DO UPDATE SET last_seen_at=now(),status='running'");
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
+ await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state='paid' AND period_end<=now()");
  await snapshotPlatformUsage();
  await pool.query("UPDATE checkout_intents SET state='expired' WHERE state='pending' AND expires_at<=now() AND launch_started_at IS NULL");
  await pool.query("UPDATE provider_jobs SET state='failed',lease_token=NULL,lease_until=NULL,last_error='attempts_exhausted' WHERE state='running' AND attempts>=8 AND lease_until<=now()");

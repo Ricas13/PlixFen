@@ -65,8 +65,8 @@ export async function latestMigrationPreview(org:string,seller:string):Promise<{
 }
 export async function resolveDesiredAccess(org:string,seller:string,id:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');const s=await subscription(c,org,seller,id),at=Date.now(),p=await entitlements(c,s,at);
- const held=await c.query('SELECT 1 FROM subscription_access_holds WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND released_at IS NULL',[org,seller,id]);const agreement=await c.query('SELECT mode,status,paid_through FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,seller]);
- const a=agreement.rows[0];const estateAllowed=!a||(a.status==='active'&&(a.mode==='credits'||(a.paid_through&&new Date(a.paid_through).getTime()>at)));
+ const held=await c.query('SELECT 1 FROM subscription_access_holds WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND released_at IS NULL',[org,seller,id]);const agreement=await c.query('SELECT mode,status,paid_through,manual_suspended_at FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,seller]);
+ const a=agreement.rows[0];const estateAllowed=!a||(!a.manual_suspended_at&&a.status==='active'&&(a.mode==='credits'||(a.paid_through&&new Date(a.paid_through).getTime()>at)));
  const enabled=s.state==='paid'&&new Date(s.period_start).getTime()<=at&&new Date(s.period_end).getTime()>at&&!held.rowCount&&Boolean(estateAllowed);
  const mapping=await targetPolicy(c,org,s.server_id,p.libraryGroups);
  const state=mapping.missing.length?'blocked_configuration':'blocked_certification';
@@ -78,4 +78,25 @@ export async function operationsSnapshot(org:string){
  const subs=await pool.query("SELECT s.id,c.display_name AS customer,v.name AS plan,m.location FROM commercial_subscriptions s JOIN customer_accounts c ON (c.organisation_id,c.seller_id,c.id)=(s.organisation_id,s.seller_id,s.customer_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) JOIN media_servers m ON (m.organisation_id,m.id)=(s.organisation_id,s.server_id) WHERE s.organisation_id=$1 AND s.state='paid' AND s.period_end>now() ORDER BY c.display_name LIMIT 1000",[org]);
  const pending=await pool.query("SELECT count(*) FROM desired_access WHERE organisation_id=$1 AND delivery_state NOT IN ('verified','suspended')",[org]);const hb=await pool.query("SELECT last_seen_at FROM worker_heartbeats WHERE worker_name='operations'");const audit=await pool.query('SELECT action,created_at FROM audit_events WHERE organisation_id=$1 ORDER BY created_at DESC LIMIT 20',[org]);
  return {subscriptions:subs.rows,pending:pending.rows[0].count,worker:hb.rowCount&&Date.now()-new Date(hb.rows[0].last_seen_at).getTime()<180000?'Online':'Offline',audit:audit.rows};
+}
+
+export async function changeManualHold(actor:Actor,id:string,action:'suspend'|'restore',reason:string){
+ if(!['suspend','restore'].includes(action)||!reason.trim()||reason.length>250)throw Error('invalid_hold');
+ const c=await pool.connect();try{await c.query('BEGIN');await requireAdmin(c,actor);
+ const s=await c.query("SELECT seller_id FROM commercial_subscriptions WHERE organisation_id=$1 AND id=$2 AND state IN ('paid','expired') FOR UPDATE",[actor.organisationId,id]);if(s.rowCount!==1)throw Error('subscription_not_found');
+ const scope=[actor.organisationId,s.rows[0].seller_id,id];
+ if(action==='suspend')await c.query("INSERT INTO subscription_access_holds(organisation_id,seller_id,subscription_id,source,source_key,reason) VALUES($1,$2,$3,'admin','manual',$4) ON CONFLICT(organisation_id,seller_id,subscription_id,source,source_key) DO UPDATE SET released_at=NULL,reason=excluded.reason,created_at=now()",[...scope,reason]);
+ else await c.query("UPDATE subscription_access_holds SET released_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND source='admin' AND source_key='manual' AND released_at IS NULL",scope);
+ await c.query("UPDATE desired_access SET delivery_state='pending',updated_at=now()-interval '2 minutes' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope);
+ await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[scope[0],scope[1],randomUUID(),'admin-hold:'+randomUUID(),JSON.stringify({subscriptionId:id})]);
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,$4,$5)",[actor.organisationId,randomUUID(),actor.userId,'subscription.manual_'+action,JSON.stringify({subscriptionId:id,reason})]);await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+export async function changeResellerSuspension(actor:Actor,seller:string,action:'suspend'|'restore',reason:string){
+ if(!['suspend','restore'].includes(action)||!reason.trim()||reason.length>250)throw Error('invalid_hold');
+ const c=await pool.connect();try{await c.query('BEGIN');await requireAdmin(c,actor);
+ const r=await c.query("UPDATE reseller_agreements SET manual_suspended_at=CASE WHEN $3='suspend' THEN now() ELSE NULL END,manual_suspension_reason=CASE WHEN $3='suspend' THEN $4 ELSE NULL END WHERE organisation_id=$1 AND seller_id=$2 RETURNING seller_id",[actor.organisationId,seller,action,reason]);if(!r.rowCount)throw Error('forbidden_resources');
+ await c.query("UPDATE desired_access SET delivery_state='pending',updated_at=now()-interval '2 minutes' WHERE organisation_id=$1 AND seller_id=$2",[actor.organisationId,seller]);
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,$4,$5)",[actor.organisationId,randomUUID(),actor.userId,'reseller.manual_'+action,JSON.stringify({sellerId:seller,reason})]);await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
