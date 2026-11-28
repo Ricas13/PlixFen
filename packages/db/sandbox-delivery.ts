@@ -19,9 +19,7 @@ export async function reconcileSandboxSilo(org:string,seller:string,id:string,fe
  const r=await pool.query(`SELECT s.server_id,c.email,m.base_url,m.encrypted_api_key,m.available,m.stream_limit_verified,m.last_discovery_at,m.customer_url,m.sandbox_only,m.provider
  FROM commercial_subscriptions s JOIN customer_accounts c ON (c.organisation_id,c.seller_id,c.id)=(s.organisation_id,s.seller_id,s.customer_id)
  JOIN media_servers m ON (m.organisation_id,m.id)=(s.organisation_id,s.server_id)
- JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.subscription_id)=(s.organisation_id,s.seller_id,s.id)
- JOIN merchant_accounts a ON (a.organisation_id,a.seller_id,a.id)=(q.organisation_id,q.seller_id,q.merchant_id)
- WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3 AND q.state='settled' AND a.test_mode`,[org,seller,id]);
+ WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3 AND EXISTS(SELECT 1 FROM checkout_intents q JOIN merchant_accounts a ON (a.organisation_id,a.seller_id,a.id)=(q.organisation_id,q.seller_id,q.merchant_id) WHERE (q.organisation_id,q.seller_id,q.subscription_id)=(s.organisation_id,s.seller_id,s.id) AND q.state='settled' AND a.test_mode)`,[org,seller,id]);
  if(r.rowCount!==1)return {state:desired.state};const target=r.rows[0];
  if(!target.sandbox_only||target.provider!=='silo'||!target.base_url||!target.encrypted_api_key||!target.customer_url)return state(org,seller,id,'blocked_configuration');
  const allowed=origins('MEDIA_SANDBOX_ORIGINS').filter(o=>origins('MEDIA_ALLOWED_ORIGINS').includes(o));try{baseUrl(target.base_url,allowed);}catch{return state(org,seller,id,'blocked_configuration');}
