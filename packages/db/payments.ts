@@ -1,3 +1,4 @@
+import {handleMembershipRecurring} from './wholesale-recurring.ts';
 import {quotePromotion,reservePromotion} from './promotions.ts';
 import {settleFundingPurchase,expireFundingPurchase} from './wholesale-purchases.ts';
 import {requireCapacity} from './capacity.ts';
@@ -57,6 +58,7 @@ export async function openTestCheckout(s:Scope,id:string,config:{key:string;publ
 }
 // Deliberately sandbox-only. No public handler or live merchant activation.
 export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
+ const membership=await handleMembershipRecurring(raw,signature,secret,nowSeconds);if(membership)return membership;
  const recurring=await handleStripeRecurringEvent(raw,signature,secret,nowSeconds);if(recurring)return recurring;
  const refund=await recordStripeTestRefund(raw,signature,secret,nowSeconds);if(refund)return refund;
  const expiry=parseStripeTestExpiry(raw,signature,secret,nowSeconds);

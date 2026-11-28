@@ -8,8 +8,8 @@ database=$3
 expected=$(cut -c1-64 -- "$archive.sha256")
 actual=$(sha256sum -- "$archive" | cut -c1-64)
 [[ "$expected" =~ ^[a-f0-9]{64}$ && "$actual" == "$expected" ]] || { echo "Checksum mismatch" >&2; exit 1; }
-# Fully authenticate the encrypted stream and validate the dump before creating a database.
-age -d -i "$identity" "$archive" | docker compose exec -T postgres pg_restore -l >/dev/null
+# Fully authenticate the encrypted stream before creating a database; the actual restore validates the dump transactionally.
+age -d -i "$identity" "$archive" >/dev/null
 docker compose exec -T postgres createdb -U plixfen "$database"
 age -d -i "$identity" "$archive" | docker compose exec -T postgres pg_restore -U plixfen -d "$database" --exit-on-error --no-owner --no-privileges --single-transaction
 docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d "$database" -c 'SELECT count(*) FROM schema_migrations;' -c 'SELECT count(*) FROM commercial_subscriptions;'
