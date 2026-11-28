@@ -39,6 +39,7 @@ export function build(scope:Scope,data:Awaited<ReturnType<typeof catalogue>>,onl
 export async function publishVersion(scope:Scope&{userId:string;role:string},versionId:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const role=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role=$4 AND role IN ('admin','reseller')",[scope.organisationId,scope.sellerId,scope.userId,scope.role]);if(!role.rowCount)throw Error('not_found');
+ const locked=await c.query("SELECT v.id FROM plan_versions v JOIN plans p ON (p.organisation_id,p.seller_id,p.id)=(v.organisation_id,v.seller_id,v.plan_id) WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$3 AND NOT p.archived FOR UPDATE OF p,v",[scope.organisationId,scope.sellerId,versionId]);if(!locked.rowCount)throw Error('not_found');
  const data=await catalogue(c,scope);if(!data.active)throw Error('reseller_inactive');
  const plan=data.plans.find(p=>p.id===versionId);if(!plan)throw Error('not_found');
  if(!Object.keys(build(scope,data,versionId,true)).length)throw Error('no_eligible_server');

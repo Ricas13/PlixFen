@@ -18,6 +18,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Admin resource-grant management for reseller servers and libraries
 - [x] Public storefront and publication gate, without checkout
 - [x] Reseller-scoped draft and customer creation with backend grants
+- [x] Immutable published plan versions and resource mappings enforced in PostgreSQL; new-version creation and archival preserve existing contracts
 - [ ] Full customer self-service
 - [ ] Remaining reseller workflows and membership billing
 - [x] Opt-in test-mode Stripe direct-charge adapter, test merchant configuration, hosted sandbox checkout and signed atomic one-time settlement (no live checkout)

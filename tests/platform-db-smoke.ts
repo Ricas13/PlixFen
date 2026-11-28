@@ -32,6 +32,8 @@ try{
  await q("INSERT INTO plan_servers VALUES($1,$2,$3,$4,'silo'),($1,$2,$3,$5,'silo')",[org,seller,version,source,destination]);
  await q('INSERT INTO plan_libraries VALUES($1,$2,$3,$4)',[org,seller,version,library]);
  await publishVersion(a,version);
+ await assert.rejects(q('UPDATE plan_versions SET streams=9 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,version]),/published_plan_immutable/);
+ await assert.rejects(q('DELETE FROM plan_libraries WHERE organisation_id=$1 AND seller_id=$2 AND version_id=$3',[org,seller,version]),/published_plan_immutable/);
  const catalogue=await publicCatalogue(seller);assert.equal(catalogue.silo?.[0]?.locations.length,2);
  const merchant=await configureStripeTestMerchant(a,'acct_'+admin.replaceAll('-',''),'sk_test_fixture',async()=>Response.json({id:'acct_'+admin.replaceAll('-',''),charges_enabled:true}));
  assert.ok(merchant);
