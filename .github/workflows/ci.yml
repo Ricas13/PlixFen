@@ -35,6 +35,12 @@ jobs:
           docker compose up -d --wait
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "SELECT 1 FROM plan_versions WHERE name='Essential';"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c 'SELECT count(*) FROM plan_versions;'
+      - name: Isolated backup and restore drill
+        run: |
+          bash scripts/backup.sh "$RUNNER_TEMP/plixfen.dump"
+          bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen_restore_ci
+          docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen_restore_ci -c "SELECT count(*) FROM payment_transactions;"
+          if bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen; then exit 1; fi
       - if: failure()
         run: docker compose logs
       - if: always()
