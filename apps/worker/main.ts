@@ -1,3 +1,4 @@
+import {refreshSeerrAccounts} from '../../packages/db/seerr.ts';
 import {generateClosedPlatformStatements} from '../../packages/db/platform-billing.ts';
 import {queuePaymentNotices,processNotifications} from '../../packages/db/notifications.ts';
 import {processSandboxMigration} from '../../packages/db/migration-execution.ts';
@@ -20,6 +21,7 @@ async function sweep(){
  await pool.query('DELETE FROM stripe_connect_states WHERE expires_at<=now()');
  await deliverPasswordResets();
  await queuePaymentNotices();await processNotifications();
+ await refreshSeerrAccounts();
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state IN ('paid','trial') AND period_end<=now()");

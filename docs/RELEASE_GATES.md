@@ -67,7 +67,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Configurable SaaS usage rates, exact complete-period statement generation, operator publication and tenant-scoped published history
 - [x] Worker readiness endpoint, tenant-scoped operations issue counts and audited failed-job retry; grouped responsive navigation
 - [x] Streaming age-encrypted backup/restore, rclone immutable upload and remote checksum verification, optional systemd timer and local-remote CI drill
-- [ ] Full notification lifecycle, Seerr integration, tax invoices and real platform payment collection, remote retention configuration and production monitoring/visual acceptance
+- [x] Read-only Seerr sandbox instance configuration, verified Jellyfin user observations, encrypted credentials and scoped customer request links
+- [ ] Full notification lifecycle, Seerr provisioning and entitlement enforcement, tax invoices and real platform payment collection, remote retention configuration and production monitoring/visual acceptance
 - [ ] Live end-to-end and legal/commercial certification
 
 No checkbox represents live integration certification. Tests are required for each implementation increment.
