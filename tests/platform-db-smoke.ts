@@ -1,3 +1,4 @@
+import {saveFundingOffer,prepareFundingPurchase,launchFundingPurchase} from '../packages/db/wholesale-purchases.ts';
 import {approveMigration,processSandboxMigration,rollbackSandboxMigration} from '../packages/db/migration-execution.ts';
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
@@ -249,5 +250,12 @@ try{
  assert.equal((await reconcileSandboxSilo(org,seller,subscription,both)).state,'verified');assert.equal(destRemote.enabled,true);assert.equal(remote.enabled,false);assert.deepEqual(destRemote.library_ids,['lib2']);
  const moved=await revealSandboxCredentials(u,subscription);assert.equal(moved.url,'https://destination.example.test');
  assert.equal((await q('SELECT period_end FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].period_end.getTime(),original+30*86400000);
+ const offer=await saveFundingOffer(a,reseller,'credits',2000,500,'GBP');const fundingId=await prepareFundingPurchase(resellerActor,offer);
+ await assert.rejects(prepareFundingPurchase(resellerActor,offer),/checkout_already_pending/);
+ await assert.rejects(launchFundingPurchase(a,fundingId,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'}),/checkout_not_found/);
+ const fSession=await launchFundingPurchase(resellerActor,fundingId,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+fundingId.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
+ const fEvent=signed({...event,id:'evt_funding_'+fundingId.replaceAll('-',''),data:{object:{...event.data.object,id:fSession.id,amount_total:500,payment_intent:'pi_'+fundingId.replaceAll('-',''),metadata:{plixfen_checkout:fundingId}}}});
+ const walletPrior=BigInt((await walletState()).balance_units);
+ assert.equal((await settleStripeTestWebhook(fEvent.raw,fEvent.signature,secret,timestamp)).status,'funding_settled');assert.equal((await settleStripeTestWebhook(fEvent.raw,fEvent.signature,secret,timestamp)).status,'funding_duplicate');assert.equal(BigInt((await walletState()).balance_units),walletPrior+2000n);
  console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}

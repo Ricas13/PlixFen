@@ -1,3 +1,4 @@
+import {settleFundingPurchase,expireFundingPurchase} from './wholesale-purchases.ts';
 import {requireCapacity} from './capacity.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
@@ -59,6 +60,7 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  const refund=await recordStripeTestRefund(raw,signature,secret,nowSeconds);if(refund)return refund;
  const expiry=parseStripeTestExpiry(raw,signature,secret,nowSeconds);
  if(expiry){
+ if(await expireFundingPurchase(expiry))return {status:'expired'} as const;
  // Only a signed terminal unpaid event, tied to this merchant and session,
  // can release a launched checkout. Never release a settled purchase.
  const c=await pool.connect();try{await c.query('BEGIN');
@@ -68,6 +70,7 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
  }
  const evidence=parseStripeSettlement(raw,signature,secret,nowSeconds);if(!evidence)return {status:'ignored'} as const;
+ const funding=await settleFundingPurchase(evidence);if(funding)return funding;
  return settleVerifiedOneTime('stripe',evidence);
 }
 // Internal boundary: callers must supply evidence from authenticated provider APIs or verified signed events.

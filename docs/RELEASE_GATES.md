@@ -24,7 +24,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Audited manual subscription/reseller suspension and restoration without altering commercial payment records; expiry worker
 - [x] Resellers invite their own customers and configure separate sandbox Stripe accounts
 - [x] Explicit sandbox-only reseller funding grants with idempotency, audit records and reseller balance/allowance display
-- [ ] Automated reseller membership billing and credit purchases
+- [x] Administrator-priced Stripe test wholesale credit purchases and paid membership extensions, separate merchant and idempotent settlement (synthetic coverage)
+- [ ] Automatic recurring reseller membership billing and wholesale refund reconciliation
 - [x] Opt-in test-mode Stripe direct-charge adapter, test merchant configuration, hosted sandbox checkout and signed atomic one-time settlement (no live checkout)
 - [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
 - [x] Existing Stripe Standard test account connection via OAuth with one-use seller/session-bound state; manual account-ID web assignment removed
