@@ -17,7 +17,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Reseller-scoped draft and customer creation with backend grants
 - [ ] Full customer self-service
 - [ ] Remaining reseller workflows and membership billing
-- [ ] Real merchant onboarding, signed webhook verification and settlement
+- [x] Test-mode Stripe direct-charge adapter, signature verification and atomic one-time settlement (no public live checkout)
+- [ ] Merchant onboarding, PayPal and live payment certification
 - [ ] Checkout, renewal, cancellation and plan-change execution
 - [ ] Credit reservations, financial reconciliation and refunds
 - [ ] Bulk migration execution and rollback

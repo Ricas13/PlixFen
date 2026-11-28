@@ -9,7 +9,7 @@ export async function migrate(){
   const initial=await c.query("SELECT to_regclass('public.organisations') AS existing");
   if(!initial.rows[0].existing){const sql=readFileSync(new URL('./migrations/001_foundation.sql',import.meta.url),'utf8').replace(/^BEGIN;\s*/,'').replace(/COMMIT;\s*$/,'');await c.query(sql);}
   await c.query("INSERT INTO schema_migrations(version) VALUES('001') ON CONFLICT DO NOTHING");
-  for(const [version,filename] of [['002','002_accounts.sql'],['003','003_commerce.sql'],['004','004_media.sql'],['005','005_invitations.sql']]){
+  for(const [version,filename] of [['002','002_accounts.sql'],['003','003_commerce.sql'],['004','004_media.sql'],['005','005_invitations.sql'],['006','006_payments.sql']]){
    const r=await c.query('SELECT version FROM schema_migrations WHERE version=$1',[version]);
    if(!r.rowCount){await c.query(readFileSync(new URL('./migrations/'+filename,import.meta.url),'utf8'));await c.query('INSERT INTO schema_migrations(version) VALUES($1)',[version]);}
   }

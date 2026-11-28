@@ -3,7 +3,7 @@ import {pool} from './connection.ts';
 import {storefront,type PlanVersion,type MediaServer,type Grant,type Provider} from '../domain/catalogue.ts';
 import type {PoolClient} from 'pg';
 type Scope={organisationId:string;sellerId:string};
-async function catalogue(c:PoolClient,scope:Scope){
+export async function catalogue(c:PoolClient,scope:Scope){
  const args=[scope.organisationId,scope.sellerId];
  const seller=await c.query('SELECT kind FROM sellers WHERE organisation_id=$1 AND id=$2',args);if(!seller.rowCount)return {plans:[],servers:[],grants:[],reseller:false,active:false};
  const reseller=seller.rows[0].kind==='reseller';
@@ -18,7 +18,7 @@ async function catalogue(c:PoolClient,scope:Scope){
  // Per-server ceilings are checked below rather than using the maximum across the estate.
  return {plans,servers,grants,reseller,active:!reseller||Boolean(agreement.rowCount),serverGrants:sg};
 }
-function build(scope:Scope,data:Awaited<ReturnType<typeof catalogue>>,only?:string,force=false){
+export function build(scope:Scope,data:Awaited<ReturnType<typeof catalogue>>,only?:string,force=false){
  if(!data.active)return {};
  const result:ReturnType<typeof storefront>={};
  for(const p of data.plans){if(only&&p.id!==only)continue;
