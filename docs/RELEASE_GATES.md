@@ -24,7 +24,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Seller-scoped one-time retail and extension promotion codes, percentage/fixed discounts, global and per-customer limits, reservation and actual cash accounting
 - [x] Configurable direct-seller Silo/Jellyfin sandbox trials for invited first-time customers, capacity reservation and same-assignment paid conversion
 - [x] Configurable win-back discounts restricted to previously paying customers whose access has lapsed for the specified minimum period
-- [ ] Full customer self-service, recurring promotions and reseller trial funding
+- [x] Customer-scoped payment/refund history, display-name updates and same-assignment expired one-time renewals with Stripe or PayPal and eligible win-back offers
+- [ ] Remaining customer self-service, recurring promotions and reseller trial funding
 - [x] Audited manual subscription/reseller suspension and restoration without altering commercial payment records; expiry worker
 - [x] Resellers invite their own customers and configure separate sandbox Stripe accounts
 - [x] Explicit sandbox-only reseller funding grants with idempotency, audit records and reseller balance/allowance display

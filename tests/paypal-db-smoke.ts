@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 import {configurePayPalSandbox,openPayPalCheckout,capturePayPalCheckout,handlePayPalWebhook} from '../packages/db/paypal.ts';
-import {prepareTestCheckout} from '../packages/db/payments.ts';
+import {prepareTestCheckout,prepareTestExtension} from '../packages/db/payments.ts';
 import {publishVersion} from '../packages/db/storefront.ts';
 import {resolveDesiredAccess} from '../packages/db/operations.ts';
 process.env.ENABLE_PAYPAL_SANDBOX='true';process.env.PUBLIC_ORIGIN='https://plixfen.example.test';process.env.AUTH_ENCRYPTION_KEY='a'.repeat(64);
@@ -49,5 +49,6 @@ try{
  const refunds:typeof fetch=async(input,init)=>{const path=new URL(String(input)).pathname;if(path==='/v2/payments/captures/'+payment.external_payment_id+'/refund'){refundPosts++;const body=JSON.parse(String(init?.body));assert.equal(body.amount.value,'1.00');refundRequest=body.custom_id;return Response.json({id:'REFUND1',status:'COMPLETED',amount:body.amount});}if(path==='/v2/payments/refunds/REFUND1')return Response.json({id:'REFUND1',status:'COMPLETED',custom_id:refundRequest,amount:{currency_code:'GBP',value:'1.00'},seller_payable_breakdown:{total_refunded_amount:{currency_code:'GBP',value:'1.00'}},links:[{rel:'up',method:'GET',href:'https://api-m.sandbox.paypal.com/v2/payments/captures/'+payment.external_payment_id}]});if(path==='/v2/payments/captures/'+payment.external_payment_id)return Response.json({id:payment.external_payment_id,status:'PARTIALLY_REFUNDED',amount:{currency_code:'GBP',value:'6.00'}});return mock(input,init);};
  await assert.rejects(requestPayPalRefund(u,payment.id,100,refunds),/forbidden/);const request=await requestPayPalRefund(a,payment.id,100,refunds);assert.equal(request,refundRequest);await assert.rejects(requestPayPalRefund(a,payment.id,100,refunds),/refund_already_pending/);assert.equal(refundPosts,1);await verifyPayPalRetailRefund(a,payment.id,refunds);
  const refundEvent=Buffer.from(JSON.stringify({event_type:'PAYMENT.CAPTURE.REFUNDED',resource:{id:'REFUND1'}}));assert.equal((await handlePayPalWebhook(credentials.merchant,refundEvent,headers,refunds)).status,'refund_recorded');assert.equal((await q('SELECT refunded_minor FROM payment_refund_totals WHERE organisation_id=$1 AND seller_id=$2 AND payment_id=$3',[org,seller,payment.id])).rows[0].refunded_minor,'100');assert.equal((await q('SELECT state FROM retail_refund_requests WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,request])).rows[0].state,'confirmed');assert.equal(refundPosts,1);
+ const extension=await prepareTestExtension(u,paid.subscriptionId,'','paypal');const extOrder=await openPayPalCheckout(u,extension.id,mock);orders.get(extOrder.id).status='APPROVED';const ext=await capturePayPalCheckout(u,extension.id,mock);assert.equal(ext.status,'settled');assert.equal(ext.subscriptionId,paid.subscriptionId);
  console.log('PayPal sandbox ownership, capture, webhook verification and ledger checks passed');
 }finally{await pool.end();}

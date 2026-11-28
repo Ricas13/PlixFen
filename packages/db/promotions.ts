@@ -9,9 +9,9 @@ export async function createPromotion(a:Scope,input:{code:string;kind:string;val
 }
 export async function disablePromotion(a:Scope,id:string){await seller(a);await pool.query('UPDATE retail_promotions SET enabled=false WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id]);}
 export async function listPromotions(a:Scope){await seller(a);return (await pool.query(`SELECT p.*, (SELECT count(*) FROM retail_promotion_redemptions r JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(r.organisation_id,r.seller_id,r.checkout_id) WHERE (r.organisation_id,r.seller_id,r.promotion_id)=(p.organisation_id,p.seller_id,p.id) AND q.state='settled') AS settled_uses FROM retail_promotions p WHERE p.organisation_id=$1 AND p.seller_id=$2 ORDER BY starts_at DESC LIMIT 100`,[a.organisationId,a.sellerId])).rows;}
-export async function quotePromotion(c:PoolClient,a:Scope,customer:string,raw:string,price:number,currency:string,scope:'new'|'extension',billing:string){
+export async function quotePromotion(c:PoolClient,a:Scope,customer:string,raw:string,price:number,currency:string,scope:'new'|'extension'|'renewal',billing:string){
  const code=normalize(raw);if(!code)return {amount:price,promotion:null as string|null,discount:0};if(billing!=='one_time'||!(/^[A-Z0-9_-]{3,32}$/).test(code))throw Error('promotion_ineligible');
- const r=await c.query("SELECT * FROM retail_promotions WHERE organisation_id=$1 AND seller_id=$2 AND code=$3 AND enabled AND starts_at<=now() AND ends_at>now() AND scope IN ($4,'both') FOR UPDATE",[a.organisationId,a.sellerId,code,scope]);if(!r.rowCount)throw Error('promotion_ineligible');const p=r.rows[0];
+ const r=await c.query("SELECT * FROM retail_promotions WHERE organisation_id=$1 AND seller_id=$2 AND code=$3 AND enabled AND starts_at<=now() AND ends_at>now() AND (scope IN ($4,'both') OR ($4='renewal' AND (scope='extension' OR returning_after_days IS NOT NULL))) FOR UPDATE",[a.organisationId,a.sellerId,code,scope]);if(!r.rowCount)throw Error('promotion_ineligible');const p=r.rows[0];
  if(p.returning_after_days!==null){
  // A previous genuinely paid period must have ended at least the configured
  // number of days ago. Trials, full refunds, current access and pending purchases do not qualify.
