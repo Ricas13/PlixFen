@@ -37,6 +37,7 @@ export async function prepareTestExtension(s:Scope,subscription:string){
  WHERE sub.organisation_id=$1 AND sub.seller_id=$2 AND sub.id=$3 AND l.user_id=$4 AND mb.role='customer' AND seller.kind IN ('admin','reseller')
  AND sub.state='paid' AND sub.period_end>now() AND v.billing='one_time' AND m.sandbox_only AND sub.price_minor>0 FOR UPDATE OF sub`,[s.organisationId,s.sellerId,subscription,s.userId]);
  if(!r.rowCount)throw Error('extension_ineligible');const sub=r.rows[0];
+ if((await c.query("SELECT 1 FROM migration_executions WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state NOT IN ('completed','rolled_back')",[s.organisationId,s.sellerId,subscription])).rowCount)throw Error('extension_ineligible');
  const scheduled=await c.query("SELECT 1 FROM scheduled_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,subscription]);if(scheduled.rowCount)throw Error('scheduled_change_pending');
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');

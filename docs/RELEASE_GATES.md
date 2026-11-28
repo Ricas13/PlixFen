@@ -42,7 +42,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
 - [x] Docker operations worker for expiry, discovery refresh and desired-state updates
-- [ ] Live bulk migration cutover and rollback; paid credit upgrade execution and real provider reconciliation
+- [x] Silo sandbox migration approval, durable destination reservation, disabled staging, verified source suspension, atomic assignment cutover and pre-cutover rollback (synthetic integration coverage)
+- [ ] Live bulk migration cutover and rollback, other providers and post-cutover recovery; paid credit upgrade execution and real provider reconciliation
 - [x] Optional authenticator MFA, replay-resistant codes and single-use recovery codes
 - [x] Explicit platform operator onboarding, isolated new tenants and daily active-paid-customer usage snapshots
 - [x] Opt-in TLS SMTP password reset delivery, hashed one-use links, retained MFA and session invalidation; authenticated password changes

@@ -4,21 +4,21 @@ import {pool} from './connection.ts';
 import {effectiveEntitlements,type Override} from '../domain/entitlements.ts';
 import type {PlanVersion} from '../domain/catalogue.ts';
 type Actor={organisationId:string;sellerId:string;userId:string};
-async function requireAdmin(c:PoolClient,a:Actor){const r=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[a.organisationId,a.sellerId,a.userId]);if(!r.rowCount)throw Error('forbidden_resources');}
-async function subscription(c:PoolClient,org:string,seller:string,id:string){
+export async function requireAdmin(c:PoolClient,a:Actor){const r=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[a.organisationId,a.sellerId,a.userId]);if(!r.rowCount)throw Error('forbidden_resources');}
+export async function subscription(c:PoolClient,org:string,seller:string,id:string){
  const r=await c.query(`SELECT s.*,v.name,v.streams,v.duration_days,v.billing,ARRAY(SELECT group_id FROM plan_libraries l WHERE (l.organisation_id,l.seller_id,l.version_id)=(s.organisation_id,s.seller_id,s.version_id)) AS groups,ARRAY(SELECT server_id FROM plan_servers p WHERE (p.organisation_id,p.seller_id,p.version_id)=(s.organisation_id,s.seller_id,s.version_id)) AS eligible_servers FROM commercial_subscriptions s JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3`,[org,seller,id]);if(!r.rowCount)throw Error('subscription_not_found');return r.rows[0];
 }
-async function entitlements(c:PoolClient,s:any,at:number){
+export async function entitlements(c:PoolClient,s:any,at:number){
  const p:PlanVersion={id:s.version_id,organisationId:s.organisation_id,sellerId:s.seller_id,name:s.name,provider:s.provider,priceMinor:Number(s.price_minor),currency:s.currency,durationDays:s.duration_days,billing:s.billing,streams:s.streams,libraryGroups:s.groups,serverIds:s.eligible_servers,published:true};
  const r=await c.query('SELECT id,starts_at,ends_at,streams,library_groups FROM customer_overrides WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[s.organisation_id,s.seller_id,s.id]);
  const overrides:Override[]=r.rows.map(o=>({id:o.id,startsAt:new Date(o.starts_at).getTime(),endsAt:o.ends_at?new Date(o.ends_at).getTime():null,streams:o.streams??undefined,libraryGroups:o.library_groups??undefined}));
  return effectiveEntitlements(p,overrides,at);
 }
-async function targetPolicy(c:PoolClient,org:string,server:string,groups:readonly string[]){
+export async function targetPolicy(c:PoolClient,org:string,server:string,groups:readonly string[]){
  const r=await c.query('SELECT m.group_id,m.external_library_id FROM library_mappings m JOIN discovered_libraries d ON (d.organisation_id,d.server_id,d.external_id)=(m.organisation_id,m.server_id,m.external_library_id) WHERE m.organisation_id=$1 AND m.server_id=$2 AND d.present',[org,server]);const mappings=new Map(r.rows.map(x=>[x.group_id,x.external_library_id]));
  const missing=groups.filter(x=>!mappings.has(x));return {missing,libraryIds:groups.filter(x=>mappings.has(x)).map(x=>mappings.get(x) as string)};
 }
-async function resellerAllows(c:PoolClient,s:any,server:string,streams:number,groups:readonly string[]){
+export async function resellerAllows(c:PoolClient,s:any,server:string,streams:number,groups:readonly string[]){
  const seller=await c.query('SELECT kind FROM sellers WHERE organisation_id=$1 AND id=$2',[s.organisation_id,s.seller_id]);if(seller.rows[0]?.kind!=='reseller')return true;
  const grants=await c.query('SELECT max_streams FROM reseller_server_grants WHERE organisation_id=$1 AND seller_id=$2 AND server_id=$3',[s.organisation_id,s.seller_id,server]);
  const libs=await c.query('SELECT group_id FROM reseller_library_grants WHERE organisation_id=$1 AND seller_id=$2',[s.organisation_id,s.seller_id]);
@@ -59,9 +59,9 @@ export async function createMigrationPreview(actor:Actor,source:string,destinati
  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'migration.preview_created',$4)",[actor.organisationId,randomUUID(),actor.userId,JSON.stringify({batchId:id,count:customers.rows.length})]);await c.query('COMMIT');return id;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
-export async function latestMigrationPreview(org:string,seller:string):Promise<{source:string;destination:string;items:{state:string;reason:string;customer:string;plan:string}[]}|null>{
- const batch=await pool.query('SELECT b.id,s.location AS source,d.location AS destination FROM migration_batches b JOIN media_servers s ON (s.organisation_id,s.id)=(b.organisation_id,b.source_id) JOIN media_servers d ON (d.organisation_id,d.id)=(b.organisation_id,b.destination_id) WHERE b.organisation_id=$1 AND b.seller_id=$2 ORDER BY b.created_at DESC LIMIT 1',[org,seller]);if(!batch.rowCount)return null;const r=batch.rows[0];
- const items=await pool.query('SELECT t.state,t.reason,c.display_name AS customer,v.name AS plan FROM migration_preview_targets t JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(t.organisation_id,t.subscription_seller_id,t.subscription_id) JOIN customer_accounts c ON (c.organisation_id,c.seller_id,c.id)=(s.organisation_id,s.seller_id,s.customer_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) WHERE t.organisation_id=$1 AND t.batch_seller_id=$2 AND t.batch_id=$3 ORDER BY t.state,c.display_name LIMIT 5000',[org,seller,r.id]);return {source:String(r.source),destination:String(r.destination),items:items.rows.map(item=>({state:String(item.state),reason:String(item.reason),customer:String(item.customer),plan:String(item.plan)}))};
+export async function latestMigrationPreview(org:string,seller:string):Promise<{id:string;state:string;source:string;destination:string;items:{state:string;reason:string;customer:string;plan:string}[]}|null>{
+ const batch=await pool.query('SELECT b.id,b.state,s.location AS source,d.location AS destination FROM migration_batches b JOIN media_servers s ON (s.organisation_id,s.id)=(b.organisation_id,b.source_id) JOIN media_servers d ON (d.organisation_id,d.id)=(b.organisation_id,b.destination_id) WHERE b.organisation_id=$1 AND b.seller_id=$2 ORDER BY b.created_at DESC LIMIT 1',[org,seller]);if(!batch.rowCount)return null;const r=batch.rows[0];
+ const items=await pool.query('SELECT coalesce(e.state,t.state) AS state,coalesce(e.error_code,t.reason) AS reason,c.display_name AS customer,v.name AS plan FROM migration_preview_targets t JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(t.organisation_id,t.subscription_seller_id,t.subscription_id) JOIN customer_accounts c ON (c.organisation_id,c.seller_id,c.id)=(s.organisation_id,s.seller_id,s.customer_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) LEFT JOIN migration_executions e ON (e.organisation_id,e.batch_seller_id,e.batch_id,e.seller_id,e.subscription_id)=(t.organisation_id,t.batch_seller_id,t.batch_id,t.subscription_seller_id,t.subscription_id) WHERE t.organisation_id=$1 AND t.batch_seller_id=$2 AND t.batch_id=$3 ORDER BY t.state,c.display_name LIMIT 5000',[org,seller,r.id]);return {id:String(r.id),state:String(r.state),source:String(r.source),destination:String(r.destination),items:items.rows.map(item=>({state:String(item.state),reason:String(item.reason),customer:String(item.customer),plan:String(item.plan)}))};
 }
 export async function resolveDesiredAccess(org:string,seller:string,id:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');const s=await subscription(c,org,seller,id),at=Date.now(),p=await entitlements(c,s,at);

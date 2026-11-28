@@ -1,3 +1,4 @@
+import {approveMigration,processSandboxMigration,rollbackSandboxMigration} from '../packages/db/migration-execution.ts';
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
@@ -233,5 +234,20 @@ try{
  const endEvent=signed({id:'evt_ended_'+recurringQuote.id.replaceAll('-',''),type:'customer.subscription.deleted',account:recurringQuote.account,livemode:false,data:{object:{id:extSub,livemode:false,status:'canceled',metadata:meta}}});
  assert.equal((await settleStripeTestWebhook(endEvent.raw,endEvent.signature,secret,timestamp)).status,'recurring_ended');
  assert.equal((await resolveDesiredAccess(org,seller,recurringSub)).policy.enabled,true);
+ // Execute a real journalled sandbox cutover against two distinct mock endpoints.
+ await q("UPDATE discovered_libraries SET present=true WHERE organisation_id=$1 AND server_id=$2",[org,destination]);
+ process.env.MEDIA_SANDBOX_ORIGINS='https://media.example.test,https://destination.example.test';process.env.MEDIA_ALLOWED_ORIGINS=process.env.MEDIA_SANDBOX_ORIGINS;
+ await q("UPDATE media_servers SET base_url='https://destination.example.test',customer_url='https://destination.example.test',encrypted_api_key=$3 WHERE organisation_id=$1 AND id=$2",[org,destination,encryptCredential('destination-key','a'.repeat(64),org+':'+destination)]);
+ const move=await createMigrationPreview(a,source,destination);assert.equal(await approveMigration(a,move),1);
+ const queued=(await q("SELECT id FROM migration_executions WHERE batch_id=$1",[move])).rows[0].id;
+ await assert.rejects(prepareTestExtension(u,subscription),/extension_ineligible/);
+ await rollbackSandboxMigration(a,queued);assert.equal((await q("SELECT state FROM migration_executions WHERE id=$1",[queued])).rows[0].state,'rolled_back');
+ const move2=await createMigrationPreview(a,source,destination);assert.equal(await approveMigration(a,move2),1);
+ let destRemote:any=null;const both:typeof fetch=async(input,init)=>{if(new URL(String(input)).hostname==='media.example.test')return mock(input,init);if(init?.method==='POST'){const body=JSON.parse(String(init.body));destRemote={id:'43',username:body.username,role:'user',is_owner:false,enabled:true,max_streams:1,library_ids:[]};return Response.json({id:'43'},{status:201});}if(init?.method==='GET')return Response.json(destRemote,{headers:{ETag:'"dest"'}});if(init?.method==='PUT'){destRemote={...destRemote,...JSON.parse(String(init.body))};return new Response(null,{status:204});}throw Error('unexpected destination request');};
+ assert.equal(await processSandboxMigration(both),'completed');assert.equal(remote.enabled,false);assert.equal(destRemote.enabled,false);
+ assert.equal((await q('SELECT server_id FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].server_id,destination);
+ assert.equal((await reconcileSandboxSilo(org,seller,subscription,both)).state,'verified');assert.equal(destRemote.enabled,true);assert.equal(remote.enabled,false);assert.deepEqual(destRemote.library_ids,['lib2']);
+ const moved=await revealSandboxCredentials(u,subscription);assert.equal(moved.url,'https://destination.example.test');
+ assert.equal((await q('SELECT period_end FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].period_end.getTime(),original+30*86400000);
  console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}

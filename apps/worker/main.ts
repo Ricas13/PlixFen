@@ -1,3 +1,4 @@
+import {processSandboxMigration} from '../../packages/db/migration-execution.ts';
 import {deliverPasswordResets} from '../../packages/db/password-reset.ts';
 import {expireUnlaunchedFundedCheckouts} from '../../packages/db/checkout-funding.ts';
 import {snapshotPlatformUsage} from '../../packages/db/platform.ts';
@@ -26,6 +27,7 @@ async function sweep(){
  for(const row of expired.rows)try{await finalizeCreditHold({organisationId:row.organisation_id,sellerId:row.seller_id},row.operation_key,'release');}catch{console.warn('Credit hold release needs review');}
  const servers=await pool.query("SELECT organisation_id,id FROM media_servers WHERE encrypted_api_key IS NOT NULL AND (last_discovery_attempt_at IS NULL OR last_discovery_attempt_at<now()-interval '1 hour') ORDER BY last_discovery_attempt_at NULLS FIRST LIMIT 3");
  for(const server of servers.rows){await pool.query('UPDATE media_servers SET last_discovery_attempt_at=now() WHERE organisation_id=$1 AND id=$2',[server.organisation_id,server.id]);try{await refreshServer({organisationId:server.organisation_id,userId:null},server.id);}catch{console.warn('Provider discovery needs review');}}
+ await processSandboxMigration();
  const job=await claimJob('sandbox_reconcile');if(job){try{await reconcileSandboxSilo(job.organisation_id,job.seller_id,job.payload.subscriptionId);await finishJob(job.lease_token,true);}catch{await finishJob(job.lease_token,false,'desired_access_failed');}}
  // Recompute desired policy after temporary overrides or membership expiry.
  // Never treat this as external provisioning or successful suspension.
