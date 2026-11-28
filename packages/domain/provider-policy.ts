@@ -89,3 +89,10 @@ export async function createRestrictedSiloIdentity(c:Config,input:{username:stri
 }
 
 export async function createRestrictedSiloAccount(c:Config,input:{username:string;email:string;password:string},fetcher:typeof fetch=fetch){const id=await createRestrictedSiloIdentity(c,input,fetcher);const state=await applyVerifiedPolicy(c,id,{enabled:false,streams:1,libraryIds:[]},fetcher);return {externalId:id,observed:state};}
+
+export async function verifyStagedEmbyAccount(c:Config,id:string,fetcher:typeof fetch=fetch){
+ if(c.provider!=='emby'||!c.expectedUsername||!/^plixfen_[a-f0-9]{32}$/.test(c.expectedUsername))throw Error('invalid_provisioning_identity');
+ const r=await request(c,endpoint(c,id),'GET',undefined,fetcher);const body=asRecord(await r.json()),policy=asRecord(body.Policy);
+ if(body.Id!==id||body.Name!==c.expectedUsername||body.HasPassword!==true||body.HasConfiguredPassword!==true||body.EnableAutoLogin===true||policy.IsAdministrator!==false||policy.IsDisabled!==true||policy.EnableAllFolders!==false||ids(policy.EnabledFolders).length!==0||policy.EnableMediaPlayback!==false)throw Error('emby_account_not_restricted');
+ return id;
+}

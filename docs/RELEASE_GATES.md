@@ -14,6 +14,7 @@ This branch is a development implementation, not production certification. Keep 
 - [ ] Live provider discovery and playback enforcement certification; remaining provisioning adapters
 - [x] Opt-in test-only Silo account creation, guarded reconciliation, readback, suspension and one-time temporary credentials (mock integration, not live certification)
 - [x] Jellyfin test-only account creation, restrictive library policy and playback-session watchdog with readback; expiring sandbox test attestations for Silo/Jellyfin
+- [x] Emby sandbox attachment of explicitly pre-staged disabled/password-protected users; guarded policy reconciliation
 - [ ] Production provider-specific policy enforcement (Jellyfin watchdog is client-dependent, not a hard admission limit), remaining account provisioning adapters and live reconciliation
 - [x] Customer/reseller one-time account invitations and scoped read-only portals
 - [x] Admin resource-grant management for reseller servers and libraries
@@ -45,7 +46,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Admin temporary/permanent override persistence, overlap checking and desired-state calculation
 - [x] Docker operations worker for expiry, discovery refresh and desired-state updates
 - [x] Silo sandbox migration approval, durable destination reservation, disabled staging, verified source suspension, atomic assignment cutover and pre-cutover rollback (synthetic integration coverage)
-- [ ] Live bulk migration cutover and rollback, other providers and post-cutover recovery; paid credit upgrade execution and real provider reconciliation
+- [x] Jellyfin sandbox migration adapter with source and destination stream-stop readback (provider certification pending)
+- [ ] Live bulk migration cutover and rollback, remaining providers and post-cutover recovery; paid credit upgrade execution and real provider reconciliation
 - [x] Optional authenticator MFA, replay-resistant codes and single-use recovery codes
 - [x] Explicit platform operator onboarding, isolated new tenants and daily active-paid-customer usage snapshots
 - [x] Opt-in TLS SMTP password reset delivery, hashed one-use links, retained MFA and session invalidation; authenticated password changes
