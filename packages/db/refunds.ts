@@ -1,3 +1,4 @@
+import {submitStripeTestRefund} from '../domain/stripe-refunds.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseStripeTestRefund} from '../domain/stripe-checkout.ts';
@@ -17,11 +18,29 @@ export async function recordStripeTestRefund(raw:Buffer,signature:string,secret:
  const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,'charge.refunded') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,evidence.account,evidence.eventId]);
  if(!event.rowCount||Number(prior.rows[0]?.refunded_minor??0)>=evidence.refundedMinor){await c.query('COMMIT');return {status:'refund_duplicate'} as const;}
  await c.query("INSERT INTO payment_refund_totals(organisation_id,seller_id,payment_id,external_charge_id,refunded_minor) VALUES($1,$2,$3,$4,$5) ON CONFLICT(organisation_id,seller_id,payment_id) DO UPDATE SET refunded_minor=excluded.refunded_minor,updated_at=now()",[...scope,payment.id,evidence.chargeId,evidence.refundedMinor]);
+ await c.query("UPDATE retail_refund_requests SET state='confirmed',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND payment_id=$3 AND state<>'confirmed' AND prior_refunded_minor+requested_minor<=$4",[...scope,payment.id,evidence.refundedMinor]);
  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,NULL,'payment.refund_review',$3)",[scope[0],randomUUID(),JSON.stringify({sellerId:scope[1],paymentId:payment.id,subscriptionId:payment.subscription_id,refundedMinor:evidence.refundedMinor})]);
  await c.query('COMMIT');return {status:'refund_recorded'} as const;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function sellerPaymentHistory(org:string,seller:string){
- const r=await pool.query(`SELECT q.name,p.currency,p.amount_minor,p.settled_at,coalesce(r.refunded_minor,0) AS refunded_minor FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(p.organisation_id,p.seller_id,p.id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND m.test_mode ORDER BY p.settled_at DESC LIMIT 100`,[org,seller]);
- return r.rows.map(x=>({name:String(x.name),currency:String(x.currency),amountMinor:Number(x.amount_minor),refundedMinor:Number(x.refunded_minor),date:new Date(x.settled_at).toISOString().slice(0,10)}));
+ const r=await pool.query(`SELECT q.name,p.id,m.provider,p.currency,p.amount_minor,p.settled_at,coalesce(r.refunded_minor,0) AS refunded_minor,EXISTS(SELECT 1 FROM retail_refund_requests z WHERE (z.organisation_id,z.seller_id,z.payment_id)=(p.organisation_id,p.seller_id,p.id) AND z.state<>'confirmed') AS refund_pending FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(p.organisation_id,p.seller_id,p.id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND m.test_mode ORDER BY p.settled_at DESC LIMIT 100`,[org,seller]);
+ return r.rows.map(x=>({id:String(x.id),provider:String(x.provider),refundPending:Boolean(x.refund_pending),name:String(x.name),currency:String(x.currency),amountMinor:Number(x.amount_minor),refundedMinor:Number(x.refunded_minor),date:new Date(x.settled_at).toISOString().slice(0,10)}));
+}
+
+type Actor={organisationId:string;sellerId:string;userId:string};
+export async function requestRetailRefund(a:Actor,paymentId:string,amount:number,key:string,fetcher:typeof fetch=fetch){
+ if(process.env.ENABLE_STRIPE_TEST_CHECKOUT!=='true'||!Number.isSafeInteger(amount)||amount<1||!(/^(sk|rk)_test_/).test(key))throw Error('invalid_refund_request');
+ const scope=[a.organisationId,a.sellerId],id=randomUUID();const c=await pool.connect();let payment:any;try{await c.query('BEGIN');
+ if(!(await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role IN ('admin','reseller')",[...scope,a.userId])).rowCount)throw Error('forbidden');
+ const p=await c.query("SELECT p.*,m.external_account_id,coalesce(r.refunded_minor,0) AS refunded FROM payment_transactions p JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(p.organisation_id,p.seller_id,p.id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.id=$3 AND m.provider='stripe' AND m.test_mode AND m.status='verified' FOR UPDATE OF p",[...scope,paymentId]);payment=p.rows[0];
+ if(!payment||BigInt(amount)>BigInt(payment.amount_minor)-BigInt(payment.refunded))throw Error('invalid_refund_request');
+ const inserted=await c.query("INSERT INTO retail_refund_requests(organisation_id,seller_id,id,payment_id,requested_minor,prior_refunded_minor,requested_by,state) VALUES($1,$2,$3,$4,$5,$6,$7,'submitting') ON CONFLICT DO NOTHING RETURNING id",[...scope,id,paymentId,amount,payment.refunded,a.userId]);if(!inserted.rowCount)throw Error('refund_already_pending');
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'payment.refund_requested',$4)",[scope[0],randomUUID(),a.userId,JSON.stringify({paymentId,amount,requestId:id})]);await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ // A network timeout must not silently trigger another refund. Leave the
+ // durable request blocked for operator review and signed reconciliation.
+ try{const external=await submitStripeTestRefund({key,account:payment.external_account_id,paymentId:payment.external_payment_id,amount,requestId:id},fetcher);
+ await pool.query("UPDATE retail_refund_requests SET external_refund_id=$4,state=CASE WHEN state='confirmed' THEN state ELSE 'submitted' END,updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,id,external]);return id;
+ }catch{await pool.query("UPDATE retail_refund_requests SET state='needs_review',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='submitting'",[...scope,id]);throw Error('refund_requires_review');}
 }
