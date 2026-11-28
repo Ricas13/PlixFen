@@ -1,3 +1,4 @@
+import {queuePaymentNotices,processNotifications} from '../../packages/db/notifications.ts';
 import {processSandboxMigration} from '../../packages/db/migration-execution.ts';
 import {deliverPasswordResets} from '../../packages/db/password-reset.ts';
 import {expireUnlaunchedFundedCheckouts} from '../../packages/db/checkout-funding.ts';
@@ -17,6 +18,7 @@ async function sweep(){
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
  await pool.query('DELETE FROM stripe_connect_states WHERE expires_at<=now()');
  await deliverPasswordResets();
+ await queuePaymentNotices();await processNotifications();
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state='paid' AND period_end<=now()");

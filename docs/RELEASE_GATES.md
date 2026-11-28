@@ -55,7 +55,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Optional non-owner app/worker runtime role, isolated migration service and append-only history permissions; hardened Compose smoke coverage
 - [ ] Per-tenant database row-level security, finer runtime permissions and independent penetration tests
 - [x] PostgreSQL logical backups, SHA-256 integrity validation, isolated restore tooling and CI restore drill
-- [ ] Notification integrations, platform billing, scheduled encrypted offsite backup retention and observability
+- [x] Opt-in Discord/Telegram sandbox payment notifications and delivery history; encrypted seller channels and bounded outbox processing
+- [ ] Full notification lifecycle, Seerr integration, platform billing, scheduled encrypted offsite backup retention and observability
 - [ ] Live end-to-end and legal/commercial certification
 
 No checkbox represents live integration certification. Tests are required for each implementation increment.
