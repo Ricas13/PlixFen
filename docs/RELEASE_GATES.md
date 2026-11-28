@@ -48,7 +48,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Optional authenticator MFA, replay-resistant codes and single-use recovery codes
 - [x] Explicit platform operator onboarding, isolated new tenants and daily active-paid-customer usage snapshots
 - [x] Opt-in TLS SMTP password reset delivery, hashed one-use links, retained MFA and session invalidation; authenticated password changes
-- [ ] Enforced privileged MFA policy, least-privilege database roles and independent penetration tests
+- [x] Opt-in mandatory privileged MFA enrollment, server-side route gating and prevention of disabling mandatory authenticators
+- [ ] Least-privilege database roles and independent penetration tests
 - [x] PostgreSQL logical backups, SHA-256 integrity validation, isolated restore tooling and CI restore drill
 - [ ] Notification integrations, platform billing, scheduled encrypted offsite backup retention and observability
 - [ ] Live end-to-end and legal/commercial certification

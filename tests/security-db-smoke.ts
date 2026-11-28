@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 import {hashPassword} from '../packages/domain/passwords.ts';
-import {beginTotp,confirmTotp,verifySecondFactor,securityStatus,disableTotp} from '../packages/db/mfa.ts';
+import {beginTotp,confirmTotp,verifySecondFactor,securityStatus,disableTotp,needsMfaEnrollment,requiresPrivilegedMfa} from '../packages/db/mfa.ts';
 import {totpAt} from '../packages/domain/totp.ts';
 import {createTenant,platformOverview,snapshotPlatformUsage} from '../packages/db/platform.ts';
 import {redeemInvite} from '../packages/db/invitations.ts';
@@ -14,6 +14,7 @@ try{
  await pool.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3)',[user,email,await hashPassword(password)]);
  await pool.query("INSERT INTO memberships VALUES($1,$2,$3,'admin')",[org,seller,user]);
  await assert.rejects(beginTotp(user,'wrong-password'),/invalid_password/);
+ process.env.REQUIRE_PRIVILEGED_MFA='true';assert.equal(await needsMfaEnrollment(user),true);
  const secret=await beginTotp(user,password),now=Date.now(),counter=Math.floor(now/30000);
  await assert.rejects(confirmTotp(user,'not-otp',now),/invalid_otp/);
  const codes=await confirmTotp(user,totpAt(secret,counter),now);
@@ -23,7 +24,7 @@ try{
  assert.equal(await verifySecondFactor(user,codes[0]!),true);
  assert.equal(await verifySecondFactor(user,codes[0]!),false);
  assert.equal((await securityStatus(user)).recoveryCodes,7);
- await disableTotp(user,password,codes[1]!);assert.equal((await securityStatus(user)).enabled,false);
+ assert.equal(await needsMfaEnrollment(user),false);await assert.rejects(disableTotp(user,password,codes[1]!),/mfa_required/);process.env.REQUIRE_PRIVILEGED_MFA='false';assert.equal(await requiresPrivilegedMfa(user),false);await disableTotp(user,password,codes[1]!);assert.equal((await securityStatus(user)).enabled,false);
  await assert.rejects(createTenant(user,'Unauthorized',randomUUID()+'@example.test'),/forbidden/);
  await pool.query('INSERT INTO platform_operators(user_id) VALUES($1)',[user]);
  const targetEmail=randomUUID()+'@example.test',invite=await createTenant(user,'Isolated tenant',targetEmail);await redeemInvite(invite,password);await assert.rejects(redeemInvite(invite,password),/invalid_invite/);
