@@ -2,6 +2,7 @@ FROM node:22.16.0-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0
 COPY --chown=node:node package.json tsconfig.json ./
+RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
 COPY --chown=node:node apps ./apps
 COPY --chown=node:node packages ./packages
 COPY --chown=node:node tests ./tests

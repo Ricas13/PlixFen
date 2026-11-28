@@ -17,14 +17,18 @@ jobs:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: ci-only-test-password
+      BOOTSTRAP_EMAIL: admin@example.test
+      BOOTSTRAP_PASSWORD: test-password-very-long
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up --build -d --wait
       - run: docker compose run --rm --no-deps app npm test
       - run: |
           curl --fail http://127.0.0.1:3000/health
-          curl --fail http://127.0.0.1:3000/api/v1/storefront/demo
-          curl --fail http://127.0.0.1:3000/plans
+          node tests/admin-smoke.mjs
+          docker compose restart app
+          docker compose up -d --wait
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "SELECT 1 FROM plan_versions WHERE name='Essential';"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c 'SELECT count(*) FROM plan_versions;'
       - if: failure()
         run: docker compose logs

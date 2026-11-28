@@ -6,6 +6,13 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 3000
+      PGHOST: postgres
+      PGDATABASE: plixfen
+      PGUSER: plixfen
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      BOOTSTRAP_EMAIL: "${BOOTSTRAP_EMAIL:-}"
+      BOOTSTRAP_PASSWORD: "${BOOTSTRAP_PASSWORD:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
     ports:
       - "${PLIXFEN_BIND:-127.0.0.1}:${PLIXFEN_PORT:-3000}:3000"
     depends_on:

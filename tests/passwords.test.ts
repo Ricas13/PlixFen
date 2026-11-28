@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {hashPassword,verifyPassword,validPassword,digest,token} from '../packages/domain/passwords.ts';
+test('salted passwords verify and differ',async()=>{const p='long-test-password-12345';const a=await hashPassword(p),b=await hashPassword(p);assert.notEqual(a,b);assert.equal(await verifyPassword(p,a),true);assert.equal(await verifyPassword('incorrect-password',a),false);});
+test('short passwords rejected and invalid hashes fail',async()=>{assert.equal(validPassword('short'),false);await assert.rejects(hashPassword('short'));assert.equal(await verifyPassword('long-test-password','invalid'),false);});
+test('session token is random and digest is deterministic',()=>{const a=token();assert.match(a,/^[0-9a-f]{64}$/);assert.notEqual(a,token());assert.equal(digest(a),digest(a));assert.notEqual(a,digest(a));});
