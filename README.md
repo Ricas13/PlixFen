@@ -25,9 +25,14 @@ PostgreSQL data persists. The startup migration runner applies new schema migrat
 
 Database-connected health, first administrator bootstrap, salted scrypt passwords, opaque hashed session tokens, login/logout, CSRF checks, tenant-scoped admin reads and draft creation for servers, library groups, plans with server and library selections, audit events, iOS-inspired responsive pages and existing domain logic.
 
+## Full-platform development branch
+The branch adds read-only Jellyfin/Emby discovery with encrypted API keys. Set MEDIA_ALLOWED_ORIGINS to a comma-separated list of exact origins approved by the Docker host operator, and MEDIA_ENCRYPTION_KEY to a stable 64-character hex key. Do not enter real credentials until you have reviewed the security and network configuration. HTTP is permitted only for explicitly approved origins; prefer HTTPS.
+The admin can create customer and reseller records, generate one-time activation links, assign reseller server/library grants, and view a public storefront. Resellers can create drafts within grants. Published plans require verified capabilities and current discovery; no live capability certification path is enabled yet. Checkout remains disabled.
+See docs/RELEASE_GATES.md for verified and outstanding work.
+
 ## Not production ready
 
-No public registration, account recovery, MFA, full role management, public storefront, plan publishing, actual provider connections, subscription provisioning, reseller credit persistence or payments. The administrator UI only creates drafts. The application database role is still a development owner role; row-level security and least-privilege database roles remain outstanding. Login throttling is per process and this deployment is intended for one instance. Keep private and do not enter real customer data yet.
+No public registration, account recovery, MFA, full role management, live provisioning, payment integrations, or actual playback verification. The credit ledger exists but retail and wholesale settlement are not wired. The application database role is still a development owner role; row-level security and least-privilege database roles remain outstanding. Login throttling is per process and this deployment is intended for one instance. Keep private and do not enter real customer data yet.
 
 ```sh
 docker compose run --rm --no-deps app npm test
