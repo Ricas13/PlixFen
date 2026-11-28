@@ -42,6 +42,21 @@ jobs:
           bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen_restore_ci
           docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen_restore_ci -c "SELECT count(*) FROM payment_transactions;"
           if bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen; then exit 1; fi
+      - name: Encrypted backup and restore drill
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age rclone
+          age-keygen -o "$RUNNER_TEMP/restore-key" 2>/dev/null
+          age-keygen -y "$RUNNER_TEMP/restore-key" > "$RUNNER_TEMP/recipients"
+          bash scripts/backup-encrypted.sh "$RUNNER_TEMP/recipients" "$RUNNER_TEMP/fixture.dump.age"
+          bash scripts/restore-encrypted-drill.sh "$RUNNER_TEMP/restore-key" "$RUNNER_TEMP/fixture.dump.age" plixfen_restore_encrypted
+          mkdir -m 700 "$RUNNER_TEMP/offsite" "$RUNNER_TEMP/staging"
+          export PLIXFEN_BACKUP_RECIPIENTS="$RUNNER_TEMP/recipients" PLIXFEN_BACKUP_STAGING="$RUNNER_TEMP/staging" PLIXFEN_BACKUP_REMOTE=":local:$RUNNER_TEMP/offsite"
+          # Use a named local remote for a deterministic, network-free test.
+          printf '[fixture]\ntype = local\n' > "$RUNNER_TEMP/rclone.conf"
+          export RCLONE_CONFIG="$RUNNER_TEMP/rclone.conf" PLIXFEN_BACKUP_REMOTE="fixture:$RUNNER_TEMP/offsite"
+          bash scripts/backup-offsite.sh
+          test "$(find "$RUNNER_TEMP/offsite" -name '*.dump.age' | wc -l)" -eq 1
       - name: Hardened runtime role
         env:
           PG_RUNTIME_PASSWORD: ci-only-separate-runtime-password-123

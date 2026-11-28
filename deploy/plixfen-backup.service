@@ -1,0 +1,13 @@
+[Unit]
+Description=PlixFen encrypted offsite database backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/plixfen
+EnvironmentFile=/etc/plixfen/backup.env
+ExecStart=/bin/bash scripts/backup-offsite.sh
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
