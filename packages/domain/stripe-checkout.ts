@@ -26,3 +26,9 @@ export async function createStripeTestCheckout(input:{key:string;account:string;
  const res=await fetcher('https://api.stripe.com/v1/checkout/sessions',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+input.key,'Stripe-Account':input.account,'Idempotency-Key':'plixfen-checkout-'+input.checkoutId,'Content-Type':'application/x-www-form-urlencoded'},body,signal:AbortSignal.timeout(15000)});
  if(!res.ok)throw new Error('stripe_checkout_failed');const result=record(await res.json());const id=field(result.id,/^cs_test_[a-zA-Z0-9_]+$/);const url=new URL(field(result.url,/^https:\/\/[^\s]+$/));if(url.origin!=='https://checkout.stripe.com'||result.livemode!==false)throw new Error('invalid_stripe_checkout');return {id,url:url.toString()};
 }
+
+export async function verifyStripeTestMerchant(key:string,account:string,fetcher:typeof fetch=fetch){
+ if(!/^(sk|rk)_test_/.test(key)||!/^acct_[a-zA-Z0-9]+$/.test(account))throw Error('invalid_test_merchant');
+ const r=await fetcher('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+key,'Stripe-Account':account},redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(!r.ok)throw Error('merchant_not_verified');const data=record(await r.json());if(data.id!==account||data.charges_enabled!==true)throw Error('merchant_not_verified');return {id:account};
+}

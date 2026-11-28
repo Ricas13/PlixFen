@@ -19,9 +19,10 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Reseller-scoped draft and customer creation with backend grants
 - [ ] Full customer self-service
 - [ ] Remaining reseller workflows and membership billing
-- [x] Test-mode Stripe direct-charge adapter, signature verification and atomic one-time settlement (no public live checkout)
+- [x] Opt-in test-mode Stripe direct-charge adapter, test merchant configuration, hosted sandbox checkout and signed atomic one-time settlement (no live checkout)
+- [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
 - [ ] Merchant onboarding, PayPal and live payment certification
-- [ ] Checkout, renewal, cancellation and plan-change execution
+- [ ] Live checkout, recurring renewal, cancellation and plan-change execution
 - [x] Fixed and formula wholesale rate versions, rate gates, transactional credit reservation/capture/release primitives
 - [ ] Checkout wiring of credit reservations, financial reconciliation and refunds
 - [x] Persisted same-provider bulk migration previews with effective policy, reseller grant, library and capacity checks

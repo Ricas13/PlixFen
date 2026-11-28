@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
-import {parseStripeSettlement,createStripeTestCheckout} from '../domain/stripe-checkout.ts';
+import {parseStripeSettlement,createStripeTestCheckout,verifyStripeTestMerchant} from '../domain/stripe-checkout.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 export async function prepareTestCheckout(s:Scope,version:string,server:string){
@@ -41,5 +41,16 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
  await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,job,'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
  await c.query('COMMIT');return {status:'settled',subscriptionId:sub} as const;
+ }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+
+export async function configureStripeTestMerchant(scope:Scope,account:string,key:string,fetcher:typeof fetch=fetch){
+ const verified=await verifyStripeTestMerchant(key,account,fetcher);const c=await pool.connect();try{await c.query('BEGIN');
+ const actor=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[scope.organisationId,scope.sellerId,scope.userId]);if(!actor.rowCount)throw Error('merchant_not_verified');
+ const current=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode FOR UPDATE",[scope.organisationId,scope.sellerId]);
+ if(current.rowCount&&current.rows[0].external_account_id!==verified.id)throw Error('merchant_conflict');
+ const id=current.rows[0]?.id??randomUUID();
+ const r=await c.query("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'stripe',$4,true,'verified') ON CONFLICT(provider,external_account_id,test_mode) DO UPDATE SET status='verified' WHERE merchant_accounts.organisation_id=excluded.organisation_id AND merchant_accounts.seller_id=excluded.seller_id RETURNING id",[scope.organisationId,scope.sellerId,id,verified.id]);if(!r.rowCount)throw Error('merchant_conflict');
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'merchant.test_verified',$4)",[scope.organisationId,randomUUID(),scope.userId,JSON.stringify({merchantId:id})]);await c.query('COMMIT');return id;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
