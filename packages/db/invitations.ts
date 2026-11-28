@@ -5,7 +5,7 @@ type Actor={organisationId:string;sellerId:string;userId:string};
 export async function issueInvite(actor:Actor,role:string,target:string,emailInput:string){
  if(!['customer','reseller'].includes(role))throw new Error('invalid_form');
  const c=await pool.connect();try{await c.query('BEGIN');
- const membership=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[actor.organisationId,actor.sellerId,actor.userId]);if(!membership.rowCount)throw new Error('invalid_invite');
+ const membership=await c.query("SELECT role FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role IN ('admin','reseller')",[actor.organisationId,actor.sellerId,actor.userId]);if(!membership.rowCount||(role==='reseller'&&membership.rows[0].role!=='admin'))throw new Error('invalid_invite');
  let seller=actor.sellerId,customer:string|null=null,email=emailInput.trim().toLowerCase();
  if(role==='customer'){const r=await c.query('SELECT email FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[actor.organisationId,seller,target]);if(!r.rowCount)throw new Error('invalid_invite');customer=target;email=r.rows[0].email;}
  else{const r=await c.query("SELECT 1 FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE",[actor.organisationId,target]);if(!r.rowCount)throw new Error('invalid_invite');seller=target;}

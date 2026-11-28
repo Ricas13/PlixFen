@@ -21,7 +21,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Immutable published plan versions and resource mappings enforced in PostgreSQL; new-version creation and archival preserve existing contracts
 - [ ] Full customer self-service
 - [x] Audited manual subscription/reseller suspension and restoration without altering commercial payment records; expiry worker
-- [ ] Remaining reseller workflows and membership billing
+- [x] Resellers invite their own customers and configure separate sandbox Stripe accounts
+- [ ] Automated reseller membership billing and credit purchases
 - [x] Opt-in test-mode Stripe direct-charge adapter, test merchant configuration, hosted sandbox checkout and signed atomic one-time settlement (no live checkout)
 - [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
 - [ ] Merchant onboarding, PayPal and live payment certification
