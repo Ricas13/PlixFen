@@ -67,7 +67,8 @@ export async function resolveDesiredAccess(org:string,seller:string,id:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');const s=await subscription(c,org,seller,id),at=Date.now(),p=await entitlements(c,s,at);
  const held=await c.query('SELECT 1 FROM subscription_access_holds WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND released_at IS NULL',[org,seller,id]);const agreement=await c.query('SELECT mode,status,paid_through,manual_suspended_at FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,seller]);
  const a=agreement.rows[0];const estateAllowed=!a||(!a.manual_suspended_at&&a.status==='active'&&(a.mode==='credits'||(a.paid_through&&new Date(a.paid_through).getTime()>at)));
- const enabled=s.state==='paid'&&new Date(s.period_start).getTime()<=at&&new Date(s.period_end).getTime()>at&&!held.rowCount&&Boolean(estateAllowed);
+ const trial=s.state==='trial'&&(await c.query('SELECT 1 FROM trial_issuances WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND converted_at IS NULL',[org,seller,id])).rowCount===1;
+ const enabled=(s.state==='paid'||trial)&&new Date(s.period_start).getTime()<=at&&new Date(s.period_end).getTime()>at&&!held.rowCount&&Boolean(estateAllowed);
  const mapping=await targetPolicy(c,org,s.server_id,p.libraryGroups);
  const state=mapping.missing.length?'blocked_configuration':'blocked_certification';
  const policy={enabled,streams:p.streams,libraryGroups:p.libraryGroups,libraryIds:mapping.libraryIds,missing:mapping.missing};

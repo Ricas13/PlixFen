@@ -1,3 +1,4 @@
+import {configureTrial,issueTrial} from '../packages/db/trials.ts';
 import {createPromotion} from '../packages/db/promotions.ts';
 import {saveFundingOffer,prepareFundingPurchase,launchFundingPurchase} from '../packages/db/wholesale-purchases.ts';
 import {approveMigration,processSandboxMigration,rollbackSandboxMigration} from '../packages/db/migration-execution.ts';
@@ -277,5 +278,8 @@ try{
  const valueRow=(await q("SELECT s.price_minor,i.paid_minor FROM commercial_subscriptions s JOIN paid_value_intervals i ON (i.organisation_id,i.seller_id,i.subscription_id)=(s.organisation_id,s.seller_id,s.id) WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.id=$3",[org,seller,discounted])).rows[0];assert.equal(valueRow.price_minor,'600');assert.equal(valueRow.paid_minor,'450');
  await assert.rejects(prepareTestExtension(secondScope,discounted,'PROMO25'),/promotion_ineligible/);
  const normal=await prepareTestExtension(secondScope,discounted);assert.equal(normal.amountMinor,600);await cancelUnlaunchedCheckout(secondScope,normal.id);
+ const trialUser=randomUUID(),trialCustomer=randomUUID();await q('INSERT INTO users(id,email) VALUES($1,$2)',[trialUser,trialUser+'@example.test']);await q("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[org,seller,trialUser]);await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[org,seller,trialCustomer,trialUser+'@example.test','Trial customer']);await q('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,seller,trialCustomer,trialUser]);const trialScope={...u,userId:trialUser};
+ await configureTrial(a,version,24,true);const trialId=await issueTrial(trialScope,version,source);assert.equal((await resolveDesiredAccess(org,seller,trialId)).policy.enabled,true);await assert.rejects(issueTrial(trialScope,version,source),/trial_ineligible/);assert.equal((await q('SELECT 1 FROM paid_value_intervals WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,trialId])).rowCount,0);
+ const conversion=await prepareTestCheckout(trialScope,version,source);assert.equal(await settleQuote(trialScope,conversion),trialId);assert.equal((await q('SELECT state FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,trialId])).rows[0].state,'paid');assert.equal((await q('SELECT count(*) FROM paid_value_intervals WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,trialId])).rows[0].count,'1');
  console.log('End-to-end checkout, recurring invoices, settlement, plan changes, override, migration, wholesale and reseller funding checks passed');
 }finally{await pool.end();}

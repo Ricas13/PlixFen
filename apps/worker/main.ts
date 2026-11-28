@@ -22,7 +22,7 @@ async function sweep(){
  await queuePaymentNotices();await processNotifications();
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
- await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state='paid' AND period_end<=now()");
+ await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state IN ('paid','trial') AND period_end<=now()");
  await snapshotPlatformUsage();
  await generateClosedPlatformStatements();
  await expireUnlaunchedFundedCheckouts();

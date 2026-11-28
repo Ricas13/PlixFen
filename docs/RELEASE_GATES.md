@@ -22,7 +22,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Reseller-scoped draft and customer creation with backend grants
 - [x] Immutable published plan versions and resource mappings enforced in PostgreSQL; new-version creation and archival preserve existing contracts
 - [x] Seller-scoped one-time retail and extension promotion codes, percentage/fixed discounts, global and per-customer limits, reservation and actual cash accounting
-- [ ] Full customer self-service, recurring promotions, trial issuance/conversion and win-back rules
+- [x] Configurable direct-seller Silo/Jellyfin sandbox trials for invited first-time customers, capacity reservation and same-assignment paid conversion
+- [ ] Full customer self-service, recurring promotions, reseller trial funding and win-back rules
 - [x] Audited manual subscription/reseller suspension and restoration without altering commercial payment records; expiry worker
 - [x] Resellers invite their own customers and configure separate sandbox Stripe accounts
 - [x] Explicit sandbox-only reseller funding grants with idempotency, audit records and reseller balance/allowance display
