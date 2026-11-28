@@ -41,3 +41,5 @@ docker compose run --rm --no-deps app npm test
 ```
 
 CI runs typechecking, domain/password tests and an authenticated Docker/PostgreSQL smoke test.
+
+Sandbox reseller testing: when the test Stripe checkout is explicitly enabled, admins may grant test credits or membership days on the Resellers screen. These grants are audited and are not real payments. Never reuse a development database as a production billing ledger. Resellers see their current available/reserved credits or membership usage on Wholesale pricing.
