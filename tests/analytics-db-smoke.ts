@@ -21,4 +21,7 @@ try{
  await assert.rejects(sellerAnalytics(A,sa,3),/invalid_period/);await assert.rejects(sellerAnalytics(A,sa,500),/invalid_period/);
  await assert.rejects(platformAnalytics(R()),/forbidden/);const pa=await platformAnalytics(op);assert.equal(pa.usage.length,60);assert.ok(Array.isArray(pa.revenue));
  console.log('Analytics scoping, windowing, currency separation and distinct-customer counting verified');
-}finally{await pool.end();}
+}finally{
+ // Orphan fixtures were inserted with foreign keys disabled; remove them so later steps (backup and restore drills) see a consistent database.
+ await q('SET session_replication_role=replica');for(const t of ['paid_value_intervals','commercial_subscriptions','payment_transactions'])await q('DELETE FROM '+t+' WHERE organisation_id=ANY($1::uuid[])',[[A,B]]);await q('SET session_replication_role=DEFAULT');
+ await pool.end();}
