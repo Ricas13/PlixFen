@@ -1,6 +1,6 @@
 /* iOS design layer: tokens, motion, materials. Loaded last; respects reduced motion. */
 :root{--ease-ios:cubic-bezier(.32,.72,0,1);--spring:cubic-bezier(.34,1.45,.5,1);--r-lg:22px;--r-md:14px;--material:color-mix(in srgb,var(--panel) 72%,transparent);--hair:color-mix(in srgb,var(--line) 70%,transparent);--tab-h:64px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-@media(prefers-color-scheme:dark){:root{--material:color-mix(in srgb,var(--panel) 68%,transparent)}}
+
 @view-transition{navigation:auto}
 .sidebar{view-transition-name:sidebar}.tabbar{view-transition-name:tabbar}.top{view-transition-name:topbar}
 ::view-transition-group(sidebar),::view-transition-group(tabbar),::view-transition-group(topbar){animation-duration:0s}
@@ -38,7 +38,7 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
  .main{padding:calc(env(safe-area-inset-top) + 8px) 18px calc(var(--tab-h) + 44px + env(safe-area-inset-bottom))}
  .top{margin:-8px -18px 18px;padding:12px 18px}
  h1{font-size:34px;letter-spacing:-.045em}
- .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));height:var(--tab-h);z-index:40;padding:6px;justify-content:space-around;animation:fade .6s var(--ease-ios) both}
+ .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));height:var(--tab-h);z-index:40;padding:6px;justify-content:space-around;animation:fade .6s var(--ease-ios)}
  .tabbar::before{content:"";position:absolute;inset:0;border-radius:26px;background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(26px);backdrop-filter:saturate(180%) blur(26px);border:1px solid var(--hair);box-shadow:0 10px 40px #0a14301f;z-index:-1}
  .tabbar>a,.tabbar>details>summary{flex:1;display:grid;place-items:center;gap:2px;align-content:center;font-size:10.5px;font-weight:600;color:var(--muted);border-radius:20px;list-style:none;cursor:pointer;transition:background .25s var(--ease-ios),color .25s var(--ease-ios),transform .35s var(--spring)}
  .tabbar summary::-webkit-details-marker{display:none}
@@ -129,7 +129,7 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 @media(max-width:760px){.coach{left:12px;right:12px;width:auto;bottom:calc(var(--tab-h) + 24px + env(safe-area-inset-bottom))}}
 /* Charts (palette validated for light and dark; series-1 blue, series-2 orange) */
 .viz-section{--series-1:#257de0;--series-2:#f47230;--viz-grid:color-mix(in srgb,var(--text) 10%,transparent)}
-@media(prefers-color-scheme:dark){.viz-section{--series-1:#338ced;--series-2:#e76624}}
+:root:not([data-theme=light]) .viz-section{--series-1:#338ced;--series-2:#e76624}
 .viz{margin:0;display:grid;gap:8px}.viz figcaption{display:grid;gap:2px}.viz figcaption span{font-size:13px;color:var(--muted)}
 .viz-svg{width:100%;height:auto;display:block;overflow:visible}
 .viz-grid{stroke:var(--viz-grid);stroke-width:1}.viz-ytick,.viz-xtick{font-size:11px;fill:var(--muted)}.viz-label{font-size:12px;font-weight:650;fill:var(--text)}
@@ -142,3 +142,52 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .viz-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px}
 .step-actions form .button,.coach-actions form .button,.guide-foot form .button{background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text);box-shadow:none;font-weight:600;padding:7px 12px;border-radius:11px;font-size:13px}
 .guide-foot form .button{color:var(--muted)}
+
+/* ===== Dark glass theme (default). Light is opt-in via [data-theme=light]. ===== */
+:root{color-scheme:dark;--bg:#04050a;--panel:#10131c;--text:#f3f5fb;--muted:#9aa3b8;--line:#232838;--accent:#6aa9ff;--soft:#14233d;--good:#5fd9a0;--shadow:0 10px 40px #0008;
+ --glass:rgba(22,26,38,.48);--glass-strong:rgba(18,21,31,.72);--glass-line:rgba(255,255,255,.09);--glass-hi:rgba(255,255,255,.14);--material:rgba(14,17,26,.55)}
+:root[data-theme=light]{color-scheme:light;--bg:#e9ecf5;--panel:#fff;--text:#14161d;--muted:#5d6475;--line:#d9deea;--accent:#0866e8;--soft:#e3eeff;--good:#087b4d;--shadow:0 10px 36px #202b4318;
+ --glass:rgba(255,255,255,.55);--glass-strong:rgba(255,255,255,.78);--glass-line:rgba(255,255,255,.7);--glass-hi:rgba(255,255,255,.95);--material:rgba(255,255,255,.6)}
+html{background:var(--bg)}
+body{background:transparent!important;position:relative;min-height:100vh}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+ radial-gradient(48vw 42vw at 88% -6%,rgba(64,120,255,.48),transparent 62%),
+ radial-gradient(40vw 38vw at -4% 18%,rgba(150,70,255,.34),transparent 60%),
+ radial-gradient(46vw 40vw at 70% 108%,rgba(0,200,180,.26),transparent 62%)}
+:root[data-theme=light] body::before{background:radial-gradient(48vw 42vw at 88% -6%,rgba(90,140,255,.35),transparent 62%),radial-gradient(40vw 38vw at -4% 18%,rgba(190,140,255,.28),transparent 60%),radial-gradient(46vw 40vw at 70% 108%,rgba(80,220,200,.22),transparent 62%)}
+.card,.item,.plan,.shop-card,article.card,.guide,.coach,.viz,details.viz-table{background:var(--glass);-webkit-backdrop-filter:saturate(170%) blur(22px);backdrop-filter:saturate(170%) blur(22px);border:1px solid var(--glass-line);box-shadow:var(--shadow),inset 0 1px 0 var(--glass-hi)}
+.sidebar{background:var(--glass-strong);-webkit-backdrop-filter:saturate(180%) blur(30px);backdrop-filter:saturate(180%) blur(30px);border-right:1px solid var(--glass-line)}
+.top{background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px)}
+body.scrolled .top{border-bottom-color:var(--glass-line)}
+.sheet-panel{background:var(--glass-strong);-webkit-backdrop-filter:saturate(180%) blur(34px);backdrop-filter:saturate(180%) blur(34px);border:1px solid var(--glass-line);border-bottom:0}
+.sheet-panel .sheet-list{background:var(--glass)}
+.coach{background:var(--glass-strong)}
+input,select,textarea,.editor input:not([type=checkbox]),.editor select{background:rgba(255,255,255,.05)!important;color:var(--text);border:1px solid var(--glass-line)!important}
+:root[data-theme=light] input,:root[data-theme=light] select,:root[data-theme=light] textarea{background:rgba(255,255,255,.7)!important}
+input:focus,select:focus,textarea:focus{outline:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 28%,transparent);border-color:color-mix(in srgb,var(--accent) 60%,transparent)!important}
+.button.secondary,button.secondary{background:rgba(255,255,255,.07);border:1px solid var(--glass-line);color:var(--text)}
+:root[data-theme=light] .button.secondary{background:rgba(0,0,0,.05)}
+table{background:transparent}th,td{border-color:var(--glass-line)!important}
+.tabbar::before{background:color-mix(in srgb,var(--glass-strong) 82%,transparent)!important;border:1px solid var(--glass-line)!important;box-shadow:0 14px 44px #0009,inset 0 1px 0 var(--glass-hi)!important}
+.nav a[aria-current],.tabbar>a[aria-current]{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.badge,.pill,.chip{background:rgba(255,255,255,.08);border:1px solid var(--glass-line)}
+.theme-toggle{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--glass-line);background:rgba(255,255,255,.07);color:var(--text);border-radius:999px;padding:7px 14px;font:inherit;font-weight:600;font-size:13px;cursor:pointer;transition:transform .35s var(--spring)}
+.theme-toggle:active{transform:scale(.94)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.card,.item,.plan,.sidebar,.sheet-panel,.top{background:var(--panel)}}
+@media(prefers-reduced-transparency:reduce){.card,.item,.plan,.sidebar,.sheet-panel,.top,.coach,.guide{background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none}}
+/* Mobile */
+@media(max-width:760px){
+ body::before{background:radial-gradient(90vw 60vw at 90% -5%,rgba(64,120,255,.30),transparent 62%),radial-gradient(80vw 60vw at -10% 30%,rgba(150,70,255,.18),transparent 60%)}
+ table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+ .button,button,input,select{min-height:44px}
+ .grid{grid-template-columns:1fr!important}
+ .editor{max-width:100%}
+ .streams-row{grid-template-columns:1fr!important}
+}
+
+/* view-transition-name makes .tabbar a backdrop root, so blur must live on the element itself */
+@media(max-width:760px){
+ .tabbar{border-radius:26px;background:color-mix(in srgb,var(--glass-strong) 80%,transparent);-webkit-backdrop-filter:saturate(180%) blur(28px);backdrop-filter:saturate(180%) blur(28px);border:1px solid var(--glass-line);box-shadow:0 14px 44px #0009,inset 0 1px 0 var(--glass-hi)}
+ .tabbar::before{display:none!important}
+}
+.card,.guide{background:color-mix(in srgb,var(--glass) 100%,transparent)}

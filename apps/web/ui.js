@@ -1,5 +1,11 @@
 // Progressive enhancement only; every page works without JavaScript.
 (()=>{
+ // Theme toggle: dark glass by default, light is a stored preference.
+ const root=document.documentElement,isLight=()=>root.getAttribute('data-theme')==='light';
+ const host=document.querySelector('.top')||document.querySelector('.shop-top');
+ if(host){const b=document.createElement('button');b.type='button';b.className='theme-toggle';b.style.marginLeft='auto';
+  const label=()=>{b.textContent=isLight()?'☾ Dark':'☀ Light';b.setAttribute('aria-label',isLight()?'Switch to dark theme':'Switch to light theme');};label();
+  b.addEventListener('click',()=>{if(isLight())root.removeAttribute('data-theme');else root.setAttribute('data-theme','light');try{localStorage.setItem('pf-theme',isLight()?'light':'dark');}catch(e){}label();});host.appendChild(b);}
  const h1=document.querySelector('.main h1'),top=document.querySelector('.top');
  if(top&&h1){const t=document.createElement('span');t.className='top-title';t.textContent=h1.textContent;top.appendChild(t);
   if('IntersectionObserver' in window)new IntersectionObserver(([e])=>document.body.classList.toggle('title-hidden',!e.isIntersecting),{rootMargin:'-60px 0px 0px 0px'}).observe(h1);}
