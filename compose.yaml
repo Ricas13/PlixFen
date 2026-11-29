@@ -45,6 +45,13 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+  postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
   worker:
     build: .
     init: true

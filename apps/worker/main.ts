@@ -1,3 +1,4 @@
+import {repriceMembershipContracts} from '../../packages/db/wholesale-recurring.ts';
 import {runDunning} from '../../packages/db/platform-invoicing.ts';
 import {queueLifecycleNotices,deliverCustomerEmails} from '../../packages/db/inbox.ts';
 import {reconcileAllMerchants} from '../../packages/db/reconciliation.ts';
@@ -30,6 +31,7 @@ async function sweep(){
  await refreshSeerrAccounts();
  await guarded('paypal-reconciliation',()=>reconcileOpenPayPalContracts());
  await guarded('platform-dunning',()=>runDunning());
+ if(process.env.ENABLE_STRIPE_TEST_CHECKOUT==='true'&&process.env.STRIPE_TEST_SECRET_KEY)await guarded('membership-repricing',()=>repriceMembershipContracts(process.env.STRIPE_TEST_SECRET_KEY!));
  await guarded('lifecycle-notices',()=>queueLifecycleNotices());await guarded('customer-email',()=>deliverCustomerEmails());
  await guarded('financial-reconciliation',()=>reconcileAllMerchants({stripeKey:process.env.STRIPE_TEST_SECRET_KEY||undefined}));
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");

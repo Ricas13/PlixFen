@@ -46,3 +46,18 @@ export async function createStripePortalSession(key:string,account:string,subscr
  if(!p.ok)throw Error('portal_unavailable');const d=await p.json();const url=new URL(d.url??'');
  if(d.customer!==sub.customer||url.origin!=='https://billing.stripe.com'||url.username||url.password)throw Error('portal_unavailable');return url.toString();
 }
+// Moves an active subscription to a new unit price for FUTURE invoices only (no proration, billing
+// cycle anchor unchanged), so an already paid period is never altered. Verified by readback.
+export async function repriceStripeSubscription(key:string,account:string,subscription:string,target:{amountMinor:number;currency:string;intervalDays:number},fetcher:typeof fetch=fetch){
+ if(!/^(sk|rk)_test_/.test(key)||!/^acct_[A-Za-z0-9]+$/.test(account)||!/^sub_[A-Za-z0-9]+$/.test(subscription)||!Number.isSafeInteger(target.amountMinor)||target.amountMinor<1||!/^[A-Z]{3}$/.test(target.currency)||!Number.isInteger(target.intervalDays)||target.intervalDays<1||target.intervalDays>365)throw Error('reprice_failed');
+ const headers={Authorization:'Bearer '+key,'Stripe-Account':account,'Stripe-Version':'2024-10-28.acacia'};
+ const read=async()=>{const r=await fetcher('https://api.stripe.com/v1/subscriptions/'+subscription,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('reprice_failed');const d=await r.json();
+  const items=d.items?.data;if(d.id!==subscription||d.livemode!==false||!['active','past_due','trialing'].includes(d.status)||!Array.isArray(items)||items.length!==1)throw Error('reprice_failed');
+  const p=items[0].price,rec=p?.recurring;if(!/^si_/.test(items[0].id)||typeof p?.product!=='string'||String(p.currency).toUpperCase()!==target.currency||rec?.interval!=='day'||Number(rec.interval_count)!==target.intervalDays)throw Error('reprice_failed');
+  return {item:items[0].id as string,product:p.product as string,amount:Number(p.unit_amount)};};
+ const before=await read();if(before.amount===target.amountMinor)return {changed:false};
+ const body=new URLSearchParams({proration_behavior:'none','items[0][id]':before.item,'items[0][price_data][currency]':target.currency.toLowerCase(),'items[0][price_data][product]':before.product,'items[0][price_data][unit_amount]':String(target.amountMinor),'items[0][price_data][recurring][interval]':'day','items[0][price_data][recurring][interval_count]':String(target.intervalDays)});
+ const r=await fetcher('https://api.stripe.com/v1/subscriptions/'+subscription,{method:'POST',headers:{...headers,'Idempotency-Key':'plixfen-reprice-'+subscription+'-'+target.amountMinor,'Content-Type':'application/x-www-form-urlencoded'},body,redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!r.ok)throw Error('reprice_failed');
+ const after=await read();if(after.amount!==target.amountMinor)throw Error('reprice_failed');return {changed:true};
+}

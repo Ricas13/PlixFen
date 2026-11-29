@@ -31,7 +31,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Explicit sandbox-only reseller funding grants with idempotency, audit records and reseller balance/allowance display
 - [x] Administrator-priced Stripe test wholesale credit purchases and paid membership extensions, separate merchant and idempotent settlement (synthetic coverage)
 - [x] Opt-in fixed-period Stripe sandbox reseller membership renewals, duplicate invoice protection and cancellation at renewal; price locked until cancellation
-- [ ] Automatic membership repricing and wholesale refund reconciliation
+- [x] Automatic membership repricing at renewal (offer price change applies from the next period boundary via a no-proration Stripe price update with readback; paid periods locked; currency/term changes raise a notice) and wholesale refund reconciliation
 - [x] Opt-in test-mode Stripe direct-charge adapter, test merchant configuration, hosted sandbox checkout and signed atomic one-time settlement (no live checkout)
 - [x] Full synthetic PostgreSQL flow test: checkout, duplicate payment, paid-value interval, desired policy, override, migration preview and credit holds
 - [x] Existing Stripe Standard test account connection via OAuth with one-use seller/session-bound state; manual account-ID web assignment removed
@@ -98,7 +98,7 @@ No checkbox represents live integration certification. Tests are required for ea
 
 These are **not done**; do not rely on them. Reasons are stated honestly: either they need live provider access/documentation that is not available in the build environment, or they were not reached.
 
-- Payments: PayPal scheduled plan changes (revise call is contract-modelled only, no flow), recurring-plan upgrades/downgrades for Stripe and PayPal, Stripe zero-charge / unused-value plan changes and multi-rate credit-reseller upgrades, automatic wholesale membership repricing at renewal, reseller recurring retail funding, live-mode payments, platform fee card collection (invoices are recorded and paid by bank transfer or similar), tax-compliant PDF invoices.
+- Payments: PayPal scheduled plan changes (revise call is contract-modelled only, no flow), recurring-plan upgrades/downgrades for Stripe and PayPal, Stripe zero-charge / unused-value plan changes and multi-rate credit-reseller upgrades, reseller recurring retail funding, live-mode payments, platform fee card collection (invoices are recorded and paid by bank transfer or similar), tax-compliant PDF invoices.
 - Providers: Plex invitation/sharing adapter, Plex suspension, Emby automated account creation (deliberately unsupported; staged-account attach only), live certification of all adapters.
 - Seerr: account import/provisioning, permission and request-quota management, suspension/restoration (still read-only linkage; the per-user permission and quota API shapes were not verifiable offline).
 - Migration: post-cutover recovery/reverse migration, live and cross-provider migration, recurring-subscription migration.
