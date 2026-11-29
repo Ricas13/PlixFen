@@ -27,6 +27,9 @@ jobs:
           curl --fail http://127.0.0.1:3000/health
           node tests/admin-smoke.mjs
           node tests/branding-web-smoke.mjs
+          # Real-browser workflow (login CSRF/origin, CSP, iOS navigation, sheet, title collapse)
+          mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright >/dev/null && npx playwright install --with-deps chromium >/dev/null)
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/ios.mjs
           docker compose exec -T app node --experimental-strip-types tests/commerce-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/platform-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/security-db-smoke.ts

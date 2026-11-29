@@ -1,0 +1,95 @@
+/* iOS design layer: tokens, motion, materials. Loaded last; respects reduced motion. */
+:root{--ease-ios:cubic-bezier(.32,.72,0,1);--spring:cubic-bezier(.34,1.45,.5,1);--r-lg:22px;--r-md:14px;--material:color-mix(in srgb,var(--panel) 72%,transparent);--hair:color-mix(in srgb,var(--line) 70%,transparent);--tab-h:64px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Inter","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+@media(prefers-color-scheme:dark){:root{--material:color-mix(in srgb,var(--panel) 68%,transparent)}}
+@view-transition{navigation:auto}
+.sidebar{view-transition-name:sidebar}.tabbar{view-transition-name:tabbar}.top{view-transition-name:topbar}
+::view-transition-group(sidebar),::view-transition-group(tabbar),::view-transition-group(topbar){animation-duration:0s}
+::view-transition-old(root){animation:ios-out .2s var(--ease-ios) both}
+::view-transition-new(root){animation:ios-in .42s var(--ease-ios) both}
+@keyframes ios-out{to{opacity:0;transform:translateX(-14px) scale(.995)}}
+@keyframes ios-in{from{opacity:0;transform:translateX(26px)}}
+@keyframes rise{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+@keyframes sheet-up{from{transform:translateY(100%)}to{transform:none}}
+@keyframes fade{from{opacity:0}}
+@keyframes shimmer{to{background-position:-200% 0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.main>*{animation:rise .55s var(--ease-ios) both}
+.main>*:nth-child(2){animation-delay:.04s}.main>*:nth-child(3){animation-delay:.08s}.main>*:nth-child(4){animation-delay:.12s}.main>*:nth-child(5){animation-delay:.16s}.main>*:nth-child(n+6){animation-delay:.2s}
+.grid>.card,.grid>article{animation:rise .6s var(--ease-ios) both}
+.grid>:nth-child(2){animation-delay:.05s}.grid>:nth-child(3){animation-delay:.1s}.grid>:nth-child(4){animation-delay:.15s}.grid>:nth-child(n+5){animation-delay:.2s}
+.signin .card{animation:pop .6s var(--spring) both}
+/* Materials */
+.sidebar{background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(28px);backdrop-filter:saturate(180%) blur(28px);border-right:1px solid var(--hair)}
+.top{position:sticky;top:0;z-index:20;margin:-32px calc(-1*clamp(20px,4vw,64px)) 26px;padding:14px clamp(20px,4vw,64px);background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(22px);backdrop-filter:saturate(180%) blur(22px);border-bottom:1px solid transparent;transition:border-color .3s var(--ease-ios)}
+body.scrolled .top{border-bottom-color:var(--hair)}
+.top-title{position:absolute;left:50%;transform:translate(-50%,6px);font-weight:650;opacity:0;transition:opacity .25s var(--ease-ios),transform .35s var(--ease-ios);pointer-events:none;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
+/* Navigation */
+.nav a{position:relative;transition:background .25s var(--ease-ios),color .25s var(--ease-ios),transform .35s var(--spring);border-radius:12px}
+.nav a[aria-current]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 12%,transparent)}
+.nav a[aria-current]::before{content:none}
+.nav a:active{transform:scale(.97)}
+.nav svg,.tabbar svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.nav-heading{margin:6px 0 4px 14px}
+.tabbar{display:none}
+@media(max-width:760px){
+ .shell{display:block}.sidebar{display:none}
+ .main{padding:calc(env(safe-area-inset-top) + 8px) 18px calc(var(--tab-h) + 44px + env(safe-area-inset-bottom))}
+ .top{margin:-8px -18px 18px;padding:12px 18px}
+ h1{font-size:34px;letter-spacing:-.045em}
+ .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));height:var(--tab-h);z-index:40;padding:6px;justify-content:space-around;animation:fade .6s var(--ease-ios) both}
+ .tabbar::before{content:"";position:absolute;inset:0;border-radius:26px;background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(26px);backdrop-filter:saturate(180%) blur(26px);border:1px solid var(--hair);box-shadow:0 10px 40px #0a14301f;z-index:-1}
+ .tabbar>a,.tabbar>details>summary{flex:1;display:grid;place-items:center;gap:2px;align-content:center;font-size:10.5px;font-weight:600;color:var(--muted);border-radius:20px;list-style:none;cursor:pointer;transition:background .25s var(--ease-ios),color .25s var(--ease-ios),transform .35s var(--spring)}
+ .tabbar summary::-webkit-details-marker{display:none}
+ .tabbar>a[aria-current]{background:var(--soft);color:var(--accent)}
+ .tabbar>a:active,.tabbar>details>summary:active{transform:scale(.9)}
+ .tabbar>details{flex:1;display:flex}.tabbar>details>summary{width:100%}
+ .card{border-radius:20px;padding:18px}
+}
+/* Bottom sheet (More) */
+.sheet-backdrop{position:fixed;inset:0;background:#0006;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);animation:fade .3s var(--ease-ios);z-index:50}
+.sheet-panel{position:fixed;left:0;right:0;bottom:0;max-height:82vh;overflow:auto;z-index:60;background:var(--panel);border-radius:28px 28px 0 0;padding:10px 18px calc(24px + env(safe-area-inset-bottom));box-shadow:0 -12px 50px #0a143040;animation:sheet-up .5s var(--ease-ios)}
+.sheet-grab{width:38px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 14px}
+.sheet-panel .nav-group{margin-bottom:14px}
+.sheet-panel .sheet-list{background:var(--bg);border-radius:var(--r-md);overflow:hidden}
+.sheet-panel .sheet-list a{display:flex;align-items:center;gap:12px;padding:14px 16px;font-weight:550}
+.sheet-panel .sheet-list a+a{border-top:1px solid var(--hair)}
+.sheet-panel .sheet-list a[aria-current]{color:var(--accent)}
+.sheet-panel .sheet-list svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabbar details:not([open]) .sheet-backdrop,.tabbar details:not([open]) .sheet-panel{display:none}
+/* Controls */
+.button,button.button{transition:transform .35s var(--spring),filter .2s var(--ease-ios),background .25s var(--ease-ios),box-shadow .3s var(--ease-ios);cursor:pointer;border-radius:14px;box-shadow:0 1px 0 #ffffff33 inset,0 4px 14px color-mix(in srgb,var(--accent) 28%,transparent)}
+.button.secondary{box-shadow:none}
+.button:hover{filter:brightness(1.06)}.button:active{transform:scale(.96);filter:brightness(.95)}
+.button[aria-busy=true]{pointer-events:none;position:relative;color:transparent!important}
+.button[aria-busy=true]::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;border:2.5px solid #fff9;border-top-color:#fff;animation:spin .7s linear infinite}
+.editor input:not([type=checkbox]),.editor select,select{background:color-mix(in srgb,var(--text) 5%,var(--panel));border:1px solid transparent!important;border-radius:var(--r-md)!important;transition:box-shadow .25s var(--ease-ios),background .25s var(--ease-ios)}
+.editor input:focus,.editor select:focus,select:focus{outline:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 25%,transparent);background:var(--panel)}
+.card{transition:transform .45s var(--ease-ios),box-shadow .45s var(--ease-ios)}
+.plan:hover{transform:translateY(-4px);box-shadow:0 18px 50px #202b4322}
+.item{transition:background .2s var(--ease-ios)}.item:hover{background:color-mix(in srgb,var(--text) 3%,transparent)}
+/* iOS switch */
+.editor label.check input[type=checkbox],input[type=checkbox].switch{appearance:none;-webkit-appearance:none;width:51px;height:31px;border-radius:16px;background:color-mix(in srgb,var(--text) 16%,transparent);position:relative;cursor:pointer;flex:none;transition:background .3s var(--ease-ios)}
+.editor label.check input[type=checkbox]::after,input[type=checkbox].switch::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px #0003;transition:transform .4s var(--spring),width .25s var(--ease-ios)}
+.editor label.check input[type=checkbox]:checked,input[type=checkbox].switch:checked{background:#34c759}
+.editor label.check input[type=checkbox]:checked::after,input[type=checkbox].switch:checked::after{transform:translateX(20px)}
+.editor label.check input[type=checkbox]:active::after{width:33px}.editor label.check input[type=checkbox]:checked:active::after{transform:translateX(14px)}
+/* Segmented control */
+.segmented{display:inline-flex;background:color-mix(in srgb,var(--text) 7%,transparent);border-radius:12px;padding:3px;gap:2px}
+.segmented a,.segmented button{border:0;background:none;font:inherit;font-weight:600;font-size:13px;padding:7px 16px;border-radius:10px;color:var(--muted);cursor:pointer;transition:background .3s var(--ease-ios),color .3s,box-shadow .3s}
+.segmented [aria-current],.segmented [aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:0 2px 8px #0002}
+/* Status chips & states */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 11px;font-size:12px;font-weight:650;background:var(--soft);color:var(--accent)}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.chip.good{background:#34c7591f;color:#1c8c3c}.chip.warn{background:#ff9f0a22;color:#b36b00}.chip.bad{background:#ff3b3022;color:#c4281d}.chip.pending::before{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
+.skeleton{border-radius:12px;background:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--text) 8%,transparent) 50%,transparent 70%) 0 0/200% 100%,color-mix(in srgb,var(--text) 6%,transparent);animation:shimmer 1.4s linear infinite;min-height:1em}
+.banner,.toast{animation:pop .5s var(--spring) both}
+.empty{text-align:center;padding:36px 20px}
+.nav a:focus-visible,.tabbar a:focus-visible,.button:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 60%,transparent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}::view-transition-old(root),::view-transition-new(root){animation:none!important}}
+@media(max-width:760px){.grid:has(>.card .stat){grid-template-columns:1fr 1fr;gap:12px}.grid:has(>.card .stat) .card{padding:16px}.stat{font-size:32px}}
+.sheet-panel .nav-group,.sheet-panel .sheet-list{display:block;width:100%}.sheet-panel .sheet-list a{width:100%}
+.sheet-panel .nav-heading{display:block;margin:6px 6px 8px;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.sheet-panel form.editor{max-width:none}.sheet-panel .button{width:100%}
