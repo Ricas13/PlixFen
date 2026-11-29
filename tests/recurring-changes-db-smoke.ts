@@ -3,7 +3,7 @@ import {randomUUID,createHmac} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 import {prepareTestCheckout,openTestCheckout,settleStripeTestWebhook} from '../packages/db/payments.ts';
 import {publishVersion} from '../packages/db/storefront.ts';
-import {planChangeChoices,preparePlanChange,scheduleDowngrade,cancelScheduledDowngrade} from '../packages/db/plan-changes.ts';
+import {planChangeChoices,changePlan,preparePlanChange,scheduleDowngrade,cancelScheduledDowngrade} from '../packages/db/plan-changes.ts';
 import {pushRecurringPlanChanges} from '../packages/db/recurring.ts';
 // Mock-Stripe integration test of recurring upgrades and scheduled downgrades (Stripe behaviour per Stripe docs; not live-verified).
 await migrate();
@@ -67,6 +67,22 @@ try{
  await scheduleDowngrade(u,subId,vA);assert.equal(await pushRecurringPlanChanges('sk_test_fixture',mockStripe),1);assert.equal(stripe.subPrice,600);
  const afterPush=nextStart+60*day;assert.equal((await settle(invoice('4',afterPush,600))).status,'settled');
  assert.equal((await q('SELECT version_id FROM commercial_subscriptions WHERE id=$1',[subId])).rows[0].version_id,vA);assert.ok((await q("SELECT 1 FROM subscription_plan_history WHERE subscription_id=$1 AND change_kind='downgrade_renewal'",[subId])).rowCount);
+ // ---- Near the end of a period the prorated difference is below the processor minimum: the upgrade is applied without a charge,
+ // the waived amount is recorded, and customers with unused value are never silently shortchanged (those stay manual review).
+ {const user2=R(),cust2=R();await q('INSERT INTO users(id,email) VALUES($1,$2)',[user2,user2+'@example.test']);await q("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[org,seller,user2]);await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[org,seller,cust2,user2+'@example.test','Late']);await q('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,seller,cust2,user2]);
+  const u2={organisationId:org,sellerId:seller,userId:user2};const quote2=await prepareTestCheckout(u2,vA,server);
+  const session2=await openTestCheckout(u2,quote2.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+quote2.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));
+  const ext2='sub_'+quote2.id.replaceAll('-',''),meta2={plixfen_checkout:quote2.id};
+  const bind2=signed({id:'evt_bind_'+quote2.id.replaceAll('-',''),type:'checkout.session.completed',account,livemode:false,data:{object:{mode:'subscription',status:'complete',id:session2.id,subscription:ext2,livemode:false,metadata:meta2}}});await settleStripeTestWebhook(bind2.raw,bind2.signature,secret,now0);
+  const endLate=now0+90*60;const inv2=signed({id:'evt_inv_late'+quote2.id.replaceAll('-',''),type:'invoice.paid',account,livemode:false,data:{object:{id:'in_late'+quote2.id.replaceAll('-',''),subscription:ext2,subscription_details:{metadata:meta2},livemode:false,status:'paid',paid:true,paid_out_of_band:false,billing_reason:'subscription_create',currency:'gbp',amount_due:600,amount_paid:600,payment_intent:'pi_late'+quote2.id.replaceAll('-',''),lines:{has_more:false,data:[{type:'subscription',subscription:ext2,proration:false,quantity:1,amount:600,currency:'gbp',period:{start:endLate-30*day,end:endLate}}]}}}});
+  const late=await settleStripeTestWebhook(inv2.raw,inv2.signature,secret,now0);assert.equal(late.status,'settled');const lateSub=(late as any).subscriptionId as string;
+  await assert.rejects(preparePlanChange(u2,lateSub,vB),/change_applied_without_charge/,'wrapper never starts a paid checkout for a free change');
+  assert.equal((await q('SELECT version_id FROM commercial_subscriptions WHERE id=$1',[lateSub])).rows[0].version_id,vB,'entitlement upgraded');
+  const hist=(await q("SELECT payment_id,waived_minor,change_kind FROM subscription_plan_history WHERE subscription_id=$1",[lateSub])).rows[0];assert.deepEqual([hist.payment_id,hist.change_kind,Number(hist.waived_minor)<50],[null,'upgrade_zero_charge',true]);
+  assert.equal(await q("SELECT 1 FROM checkout_intents WHERE change_subscription_id=$1",[lateSub]).then(r=>r.rowCount),0,'no checkout created');
+  assert.ok((await q("SELECT 1 FROM recurring_plan_changes WHERE kind='upgrade' AND state='pending' AND new_price_minor=900 AND contract_id=(SELECT id FROM recurring_contracts WHERE subscription_id=$1)",[lateSub])).rowCount,'recurring price follows from the next invoice');
+  await assert.rejects(changePlan(u2,lateSub,vB),/scheduled_change_pending|change_ineligible/,'cannot repeat the change');
+  await assert.rejects(q("INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind,waived_minor) VALUES($1,$2,$3,$4,$5,$6,NULL,'upgrade_zero_charge',500)",[org,seller,R(),lateSub,vA,vB]),/violates check/,'waivers over the minimum are impossible');}
  // Cross-customer boundary.
  await assert.rejects(scheduleDowngrade({...u,userId:admin},subId,vC),/change_ineligible/);
  console.log('Recurring upgrades, scheduled downgrades, reverts, replay safety and price locking verified (mock Stripe)');

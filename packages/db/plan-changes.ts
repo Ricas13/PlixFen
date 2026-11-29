@@ -34,7 +34,8 @@ export async function scheduleDowngrade(s:Scope,id:string,target:string){
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function cancelScheduledDowngrade(s:Scope,id:string){const c=await pool.connect();try{await c.query('BEGIN');if(!(await owned(c,s,id,true)).length)throw Error('change_ineligible');await pending(c,s,id);const sub=(await owned(c,s,id,true))[0]!;if(sub.contract_id){const rc=await c.query("UPDATE recurring_plan_changes SET state=CASE state WHEN 'pending' THEN 'cancelled' ELSE 'revert_pending' END,updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND contract_id=$3 AND kind='downgrade' AND state IN ('pending','applied')",[s.organisationId,s.sellerId,sub.contract_id]);if(!rc.rowCount)throw Error('no_scheduled_change');await c.query('COMMIT');return;}const r=await c.query("UPDATE scheduled_plan_changes SET state='cancelled' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,id]);if(!r.rowCount)throw Error('no_scheduled_change');await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
-export async function preparePlanChange(s:Scope,id:string,target:string){
+// Returns either a checkout to pay for the prorated difference, or {applied:true} when the change was applied without a charge.
+export async function changePlan(s:Scope,id:string,target:string){
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');const sub=(await owned(c,s,id,true))[0];if(!sub)throw Error('change_ineligible');await pending(c,s,id);await recurringOpen(c,s,sub.contract_id);
  const next=(await choices(c,s,sub)).find(p=>p.id===target);if(!next)throw Error('change_ineligible');
  const scheduled=(await c.query("SELECT target_version_id FROM scheduled_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state='scheduled'",[s.organisationId,s.sellerId,id])).rows[0];
@@ -48,15 +49,30 @@ export async function preparePlanChange(s:Scope,id:string,target:string){
  let covered=now;for(const seg of segments){const start=new Date(seg.starts_at).getTime(),stop=new Date(seg.ends_at).getTime();if(start>covered)throw Error('change_requires_review');covered=Math.max(covered,stop);}
  if(covered!==end)throw Error('change_requires_review');paidSegments=segments;
  const quote=multiPeriodUpgradeQuote(segments.map(seg=>({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(new Date(seg.ends_at).getTime()),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency})),BigInt(next.priceMinor),BigInt(next.durationDays)*86400000n,next.currency,BigInt(now),BigInt(end));
- if(quote.unusedMinor>0n||quote.additionalMinor<50n||quote.additionalMinor>BigInt(Number.MAX_SAFE_INTEGER))throw Error('change_requires_review');amount=Number(quote.additionalMinor);kind='upgrade';
+ if(quote.unusedMinor>0n||quote.additionalMinor>BigInt(Number.MAX_SAFE_INTEGER))throw Error('change_requires_review');
+ if(quote.additionalMinor<50n){
+  // Difference below the processor minimum (or zero) and no unused value: apply the upgrade without a charge and record the waived amount.
+  // Direct sellers only: reseller upgrades also consume wholesale credits and keep the reviewed path.
+  const direct=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",[s.organisationId,s.sellerId]);if(!direct.rowCount)throw Error('change_requires_review');
+  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
+  const scope=[s.organisationId,s.sellerId,id];
+  await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,target,next.priceMinor]);
+  await c.query("INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind,waived_minor) VALUES($1,$2,$3,$4,$5,$6,NULL,'upgrade_zero_charge',$7)",[s.organisationId,s.sellerId,randomUUID(),id,sub.version_id,target,quote.additionalMinor.toString()]);
+  if(sub.contract_id)await c.query("INSERT INTO recurring_plan_changes(organisation_id,seller_id,id,contract_id,kind,from_version_id,to_version_id,new_name,new_price_minor,currency,duration_days,effective_from) VALUES($1,$2,$3,$4,'upgrade',$5,$6,$7,$8,$9,$10,$11)",[s.organisationId,s.sellerId,randomUUID(),sub.contract_id,sub.version_id,target,next.name,next.priceMinor,next.currency,next.durationDays,sub.period_end]);
+  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'subscription.upgrade_zero_charge',$4)",[s.organisationId,randomUUID(),s.userId,JSON.stringify({subscriptionId:id,from:sub.version_id,to:target,waivedMinor:quote.additionalMinor.toString()})]);
+  await c.query('COMMIT');return {applied:true as const,name:next.name,waivedMinor:Number(quote.additionalMinor)};
+ }
+ amount=Number(quote.additionalMinor);kind='upgrade';
  }else if(!scheduled||scheduled.target_version_id!==target||next.timing!=='renewal')throw Error('change_ineligible');
  await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
  const merchant=await c.query("SELECT id,external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND test_mode AND status='verified'",[s.organisationId,s.sellerId]);if(merchant.rowCount!==1)throw Error('merchant_not_configured');
  const checkout=randomUUID();const snapshot={oldVersion:sub.version_id,periodEnd:new Date(end).toISOString(),fullPriceMinor:next.priceMinor,quotedAt:new Date(now).toISOString()};
  const inserted=await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,expires_at,change_subscription_id,change_kind,change_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()+interval '30 minutes',$13,$14,$15) ON CONFLICT DO NOTHING RETURNING id",[s.organisationId,s.sellerId,checkout,sub.customer_id,merchant.rows[0].id,target,sub.server_id,sub.provider,next.name+' — '+kind,amount,next.currency,next.durationDays,id,kind,JSON.stringify(snapshot)]);
- if(!inserted.rowCount)throw Error('checkout_already_pending');if(kind==='upgrade')await reserveProportionalUpgrade(c,s,checkout,sub,next,paidSegments,now);else await reserveCheckoutFunding(c,s,checkout,sub.customer_id,target,sub.server_id);await c.query('COMMIT');return {id:checkout,name:next.name,amountMinor:amount,currency:next.currency};
+ if(!inserted.rowCount)throw Error('checkout_already_pending');if(kind==='upgrade')await reserveProportionalUpgrade(c,s,checkout,sub,next,paidSegments,now);else await reserveCheckoutFunding(c,s,checkout,sub.customer_id,target,sub.server_id);await c.query('COMMIT');return {applied:false as const,id:checkout,name:next.name,amountMinor:amount,currency:next.currency};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
+// Paid-checkout variant: refuses (without changing anything) when the change was applied free of charge instead.
+export async function preparePlanChange(s:Scope,id:string,target:string){const r=await changePlan(s,id,target);if(r.applied)throw Error('change_applied_without_charge');return r;}
 // Called only within the signed payment settlement transaction. The price,
 // source contract and expiry are frozen at checkout creation.
 export async function applyPaidPlanChange(c:PoolClient,q:any,payment:string){
