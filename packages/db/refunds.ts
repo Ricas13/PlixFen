@@ -1,3 +1,4 @@
+import {recordWholesaleRefund} from './wholesale-refunds.ts';
 import {submitStripeTestRefund,verifyStripeTestRefund} from '../domain/stripe-refunds.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
@@ -8,7 +9,16 @@ export async function recordStripeTestRefund(raw:Buffer,signature:string,secret:
  const m=await c.query("SELECT organisation_id,seller_id,id FROM merchant_accounts WHERE provider='stripe' AND external_account_id=$1 AND test_mode",[evidence.account]);if(m.rowCount!==1)throw Error('merchant_not_configured');
  const merchant=m.rows[0],scope=[merchant.organisation_id,merchant.seller_id];
  const p=await c.query("SELECT p.id,p.amount_minor,p.currency,q.subscription_id FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.merchant_id=$3 AND p.external_payment_id=$4 AND q.state='settled' FOR UPDATE OF p",[...scope,merchant.id,evidence.paymentId]);
- if(!p.rowCount)throw Error('refund_payment_not_found');const payment=p.rows[0];
+ if(!p.rowCount){
+ // Wholesale funding (credit packs and membership invoices) is paid by resellers to the administrator's merchant account.
+ const w=await c.query("SELECT f.* FROM reseller_funding_purchases f WHERE f.organisation_id=$1 AND f.merchant_seller_id=$2 AND f.merchant_id=$3 AND f.state='settled' AND (f.external_payment_id=$4 OR EXISTS(SELECT 1 FROM reseller_membership_receipts r WHERE r.checkout_id=f.id AND r.external_payment_id=$4)) FOR UPDATE",[...scope,merchant.id,evidence.paymentId]);
+ if(!w.rowCount)throw Error('refund_payment_not_found');const purchase=w.rows[0];
+ const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,'charge.refunded') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,evidence.account,evidence.eventId]);
+ if(!event.rowCount){await c.query('COMMIT');return {status:'refund_duplicate'} as const;}
+ if(evidence.currency!==purchase.currency||evidence.refundedMinor>Number(purchase.price_minor))throw Error('settlement_mismatch');
+ const outcome=await recordWholesaleRefund(c,purchase,BigInt(evidence.refundedMinor));await c.query('COMMIT');return {status:outcome.status==='duplicate'?'refund_duplicate':'wholesale_refund_recorded'} as const;
+ }
+ const payment=p.rows[0];
  if(Number(payment.amount_minor)!==evidence.amountMinor||payment.currency!==evidence.currency)throw Error('settlement_mismatch');
  // Serialize with subscription changes. A late or duplicate cumulative event
  // must never reduce the amount already refunded.
