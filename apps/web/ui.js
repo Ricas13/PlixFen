@@ -1,5 +1,8 @@
 // Progressive enhancement only; every page works without JavaScript.
 (()=>{
+ document.querySelectorAll('[data-w]').forEach(e=>{e.style.width=e.getAttribute('data-w')+'%';});
+ const ar=document.querySelector('[data-autorefresh]');
+ if(ar){const sec=Math.max(5,Number(ar.getAttribute('data-autorefresh'))||20);setInterval(()=>{const a=document.activeElement;if(document.hidden||(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))||document.querySelector('details[open]'))return;location.reload();},sec*1000);}
  // Theme toggle: dark glass by default, light is a stored preference.
  const root=document.documentElement,isLight=()=>root.getAttribute('data-theme')==='light';
  const host=document.querySelector('.top')||document.querySelector('.shop-top');

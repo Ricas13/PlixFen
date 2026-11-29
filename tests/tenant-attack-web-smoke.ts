@@ -33,6 +33,10 @@ assert.equal(await status(call('POST','/platform/finance/issue',adminA,{statemen
  // Tenant identity switching only between own memberships.
  assert.equal(await status(call('POST','/switch',custA,{org:B,seller:sb})),403);
  assert.equal((await q('SELECT organisation_id FROM web_sessions WHERE user_id=$1',[custA.u])).rows[0].organisation_id,A);
+ // Live stream control and the activity log are administrator-only and workspace-scoped.
+ for(const who of [custA,resA]){for(const pth of ['/streams','/activity'])assert.equal(await status(call('GET',pth,who)),403,pth+' is administrator-only');assert.equal(await status(call('POST','/streams/action',who,{server:R(),session:'x',action:'stop'})),403);}
+ assert.equal(await status(call('POST','/streams/action',adminA,{server:R(),session:'x',action:'stop'})),404,'unknown server');assert.equal(await status(call('POST','/streams/action',adminA,{server:R(),session:'x',action:'explode'})),400);assert.equal(await status(call('GET','/activity?user=not-a-uuid',adminA)),400);
+ await q("INSERT INTO portal_activity(organisation_id,id,seller_id,user_id,role,method,route,status) VALUES($1,$2,$3,$4,'admin','GET','/b-only-route',200)",[B,R(),sb,adminB.u]);assert.ok(!(await (await call('GET','/activity',adminA)).text()).includes('b-only-route'),'activity never shows another tenant');
  // Onboarding endpoints only act on the caller's own tour and validate step ids.
  assert.equal(await status(call('POST','/onboarding/skip',custA,{step:'server'})),400,'customers cannot touch administrator steps');assert.equal(await status(call('POST','/onboarding/done',adminA,{step:'server'})),400,'detectable steps cannot be faked');assert.equal(await status(call('POST','/onboarding/skip',adminA,{step:'plan'},{csrf:false})),403);assert.equal(await status(call('POST','/onboarding/skip',null,{step:'plan'})),303,'anonymous requests are sent to sign in');
  assert.equal((await q("SELECT count(*)::int AS n FROM onboarding_state WHERE organisation_id=$1",[B])).rows[0].n,0,'no cross-tenant onboarding writes');

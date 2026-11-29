@@ -101,3 +101,7 @@ Rollback: migrations are not reversible. To roll back after a migration ran, sto
 - Payment provider unreachable: nothing is suspended or deleted; webhooks retry, the worker reconciles PayPal contracts every 15 minutes and processors every 12 hours.
 - Suspected webhook loss: open Reconciliation, run through findings; missing PayPal events are recovered by contract reconciliation.
 - Suspected credential leak: rotate per section 7, review the audit log (`audit_events`) for the affected tenant.
+
+## Activity log and live streams
+- `ACTIVITY_RETENTION_DAYS` (7–730, default 90) controls how long portal activity (including client addresses) is kept; rows are pruned opportunistically per workspace. Treat addresses as personal data in your privacy notice.
+- Live stream control uses each media server's stored API key; it must be permitted to read and control sessions. Failures are shown as a generic message and recorded in the audit log as `stream.action_failed`.
