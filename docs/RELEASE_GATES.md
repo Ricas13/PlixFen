@@ -61,7 +61,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Opt-in TLS SMTP password reset delivery, hashed one-use links, retained MFA and session invalidation; authenticated password changes
 - [x] Opt-in mandatory privileged MFA enrollment, server-side route gating and prevention of disabling mandatory authenticators
 - [x] Optional non-owner app/worker runtime role, isolated migration service and append-only history permissions; hardened Compose smoke coverage
-- [ ] Per-tenant database row-level security, finer runtime permissions and independent penetration tests
+- [x] Per-tenant PostgreSQL row-level security with separate tenant (RLS) and system roles, tenant-bound connections for authenticated requests, bypass-attempt tests and a CI guard for future tables (hardened Compose overlay)
+- [ ] Seller-level (reseller/customer) RLS inside an organisation and independent penetration tests
 - [x] PostgreSQL logical backups, SHA-256 integrity validation, isolated restore tooling and CI restore drill
 - [x] Opt-in Discord/Telegram sandbox payment notifications and delivery history; encrypted seller channels and bounded outbox processing
 - [x] Configurable SaaS usage rates, exact complete-period statement generation, operator publication and tenant-scoped published history

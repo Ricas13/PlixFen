@@ -10,6 +10,7 @@ services:
       PGUSER: plixfen
       PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
       PG_RUNTIME_PASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
+      PG_SYSTEM_PASSWORD: "${PG_SYSTEM_PASSWORD:?Set a separate system password}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -22,16 +23,18 @@ services:
       disable: true
   app:
     environment:
-      PGUSER: plixfen_runtime
-      PGPASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
+      PGUSER: plixfen_system
+      PGPASSWORD: "${PG_SYSTEM_PASSWORD:?Set a separate system password}"
+      PG_TENANT_USER: plixfen_runtime
+      PG_TENANT_PASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
       PG_RUNTIME_ROLE: "true"
     depends_on:
       migrator:
         condition: service_completed_successfully
   worker:
     environment:
-      PGUSER: plixfen_runtime
-      PGPASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
+      PGUSER: plixfen_system
+      PGPASSWORD: "${PG_SYSTEM_PASSWORD:?Set a separate system password}"
       PG_RUNTIME_ROLE: "true"
     depends_on:
       migrator:
