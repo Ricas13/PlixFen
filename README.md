@@ -34,7 +34,9 @@ See docs/RELEASE_GATES.md for verified and outstanding work.
 
 ## Not production ready
 
-No public registration, mandatory privileged MFA or full role management, live provisioning, live payment integrations, or actual production playback verification. Sandbox checkout, credit settlement and password recovery are implemented; production certification is outstanding. The application database role is still a development owner role; row-level security and least-privilege database roles remain outstanding. Login throttling is per process and this deployment is intended for one instance. Keep private and do not enter real customer data yet.
+This is a development build. **No live payments, no live media provisioning and no live provider certification exist.** Everything touching Stripe, PayPal, Jellyfin, Plex, Emby, Silo and Seerr is mock/contract-tested or sandbox-gated; see `docs/RELEASE_GATES.md` for what is done, what is unimplemented and the external activation gates, and `docs/OPERATIONS.md` for deployment, HTTPS, upgrade/rollback, key rotation and alerting.
+
+Notable behaviours added since v0.2: PostgreSQL row-level security with separate tenant/system roles (hardened overlay), provider-grouped branded storefront with optional public registration and universal identities across storefronts, iOS-style interface with a mobile tab bar and view transitions, PayPal recurring subscriptions (authenticated readback settlement, API shapes not live-verified), Stripe hosted payment-method portal and subscription restoration, wholesale refund reconciliation cases, payment reconciliation findings, in-app/email/Discord/Telegram notification lifecycle, platform invoicing with a verified tax-configuration gate and suspension policy, a Prometheus `/metrics` endpoint (token-protected) and graceful shutdown. Login throttling is per process and the app is intended to run as a single instance. Keep private and do not enter real customer data yet.
 
 ```sh
 docker compose run --rm --no-deps app npm test
