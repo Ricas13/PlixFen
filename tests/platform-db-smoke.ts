@@ -5,7 +5,7 @@ import {beginNewStripeOnboarding,confirmNewStripeOnboarding} from '../packages/d
 import {configureTrial,issueTrial} from '../packages/db/trials.ts';
 import {createPromotion} from '../packages/db/promotions.ts';
 import {saveFundingOffer,prepareFundingPurchase,launchFundingPurchase} from '../packages/db/wholesale-purchases.ts';
-import {approveMigration,processSandboxMigration,rollbackSandboxMigration} from '../packages/db/migration-execution.ts';
+import {approveMigration,processSandboxMigration,rollbackSandboxMigration,recoverSandboxMigration} from '../packages/db/migration-execution.ts';
 import assert from 'node:assert/strict';
 import {randomUUID,createHmac} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
@@ -257,6 +257,18 @@ try{
  assert.equal((await reconcileSandboxSilo(org,seller,subscription,both)).state,'verified');assert.equal(destRemote.enabled,true);assert.equal(remote.enabled,false);assert.deepEqual(destRemote.library_ids,['lib2']);
  const moved=await revealSandboxCredentials(u,subscription);assert.equal(moved.url,'https://destination.example.test');
  assert.equal((await q('SELECT period_end FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].period_end.getTime(),original+30*86400000);
+ // Post-cutover recovery: back to the original source, never enabled on both servers, credentials of the source retained.
+ {const exec=(await q("SELECT id FROM migration_executions WHERE batch_id=$1",[move2])).rows[0].id as string;
+  await assert.rejects(recoverSandboxMigration({...a,userId:randomUUID()},exec,both),/forbidden|invalid_migration/);
+  const failing:typeof fetch=async(input,init)=>{if(new URL(String(input)).hostname==='media.example.test')throw Error('source unreachable');return both(input,init);};
+  await assert.rejects(recoverSandboxMigration(a,exec,failing));assert.equal((await q('SELECT server_id FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].server_id,destination,'a provider failure changes nothing in the database');assert.equal((await q('SELECT state FROM migration_executions WHERE id=$1',[exec])).rows[0].state,'completed');
+  await recoverSandboxMigration(a,exec,both);
+  assert.equal(destRemote.enabled,false);assert.equal(remote.enabled,false,'both accounts disabled at switch time');
+  assert.equal((await q('SELECT server_id FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].server_id,source);
+  const asg=(await q('SELECT server_id,external_user_id,state,password_box FROM sandbox_assignments WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[org,seller,subscription])).rows[0];assert.deepEqual([asg.server_id,asg.external_user_id,asg.state,asg.password_box],[source,'42','staged',null]);
+  assert.equal((await q('SELECT state FROM migration_executions WHERE id=$1',[exec])).rows[0].state,'recovered');
+  await assert.rejects(recoverSandboxMigration(a,exec,both),/invalid_migration/,'cannot recover twice');
+  assert.equal((await reconcileSandboxSilo(org,seller,subscription,both)).state,'verified');assert.equal(remote.enabled,true,'source re-enabled by normal reconciliation');assert.equal(destRemote.enabled,false,'destination stays disabled');}
  const offer=await saveFundingOffer(a,reseller,'credits',2000,500,'GBP');const fundingId=await prepareFundingPurchase(resellerActor,offer);
  await assert.rejects(prepareFundingPurchase(resellerActor,offer),/checkout_already_pending/);
  await assert.rejects(launchFundingPurchase(a,fundingId,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'}),/checkout_not_found/);
