@@ -4,6 +4,7 @@ import {pool} from './connection.ts';
 import {encryptCredential,decryptCredential} from '../domain/media-discovery.ts';
 import {paypalToken,createPayPalOrder,capturePayPalOrder,paypalCaptureEvidence,getPayPalOrder,verifyPayPalWebhook,verifyPayPalWebhookRegistration,type PayPalCredentials} from '../domain/paypal.ts';
 import {settleVerifiedOneTime} from './payments.ts';
+import {syncPayPalContract} from './paypal-recurring.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 const key=()=>process.env.AUTH_ENCRYPTION_KEY??'';
 const origin=()=>process.env.PUBLIC_ORIGIN??'';
@@ -40,7 +41,15 @@ export async function capturePayPalCheckout(s:Scope,id:string,fetcher:typeof fet
 export async function handlePayPalWebhook(merchantId:string,raw:Buffer,headers:Record<string,unknown>,fetcher:typeof fetch=fetch){
  if(!paypalEnabled()||raw.length>1024*1024)throw Error('invalid_paypal_webhook');const event=JSON.parse(raw.toString('utf8'));
  const m=await pool.query("SELECT p.* FROM paypal_sandbox_credentials p JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) WHERE m.external_account_id=$1 AND m.provider='paypal' AND m.test_mode AND m.status='verified'",[merchantId]);if(m.rowCount!==1)throw Error('merchant_not_configured');
- const row=m.rows[0],cred=credentials(row),token=await paypalToken(cred,fetcher);await verifyPayPalWebhook(cred,token,event,headers,fetcher);if(event.event_type==='PAYMENT.CAPTURE.REFUNDED')return reconcilePayPalRefund(row,token,event.resource?.id,fetcher);if(event.event_type!=='PAYMENT.CAPTURE.COMPLETED')return {status:'ignored'};
+ const row=m.rows[0],cred=credentials(row),token=await paypalToken(cred,fetcher);await verifyPayPalWebhook(cred,token,event,headers,fetcher);
+ if(String(event.event_type).startsWith('BILLING.SUBSCRIPTION.')||event.event_type==='PAYMENT.SALE.COMPLETED'){
+  // The event only identifies which subscription to reconcile; all state comes from authenticated readback.
+  const ext=String(event.resource?.billing_agreement_id??event.resource?.id??'');
+  const ct=await pool.query('SELECT id FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_subscription_id=$4',[row.organisation_id,row.seller_id,row.merchant_id,ext]);
+  if(ct.rowCount!==1)throw Error('recurring_binding_pending');
+  await syncPayPalContract(ct.rows[0].id,[row.organisation_id,row.seller_id],fetcher);return {status:'recurring_reconciled'};
+ }
+ if(event.event_type==='PAYMENT.CAPTURE.REFUNDED')return reconcilePayPalRefund(row,token,event.resource?.id,fetcher);if(event.event_type!=='PAYMENT.CAPTURE.COMPLETED')return {status:'ignored'};
  const orderId=event.resource?.supplementary_data?.related_ids?.order_id;
  const q=await pool.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_session_id=$4',[row.organisation_id,row.seller_id,row.merchant_id,orderId]);if(q.rowCount!==1)throw Error('checkout_not_found');
  const data=await getPayPalOrder(token,orderId,fetcher);const evidence=paypalCaptureEvidence(data,quote(q.rows[0]),cred.merchant,orderId);if(evidence.paymentId!==event.resource.id)throw Error('paypal_capture_mismatch');return settleVerifiedOneTime('paypal',evidence);

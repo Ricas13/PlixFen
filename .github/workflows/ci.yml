@@ -35,6 +35,7 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/security-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/password-reset-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/paypal-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/paypal-recurring-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/platform-billing-db-smoke.ts
           docker compose restart app
           docker compose up -d --wait

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseRecurringEvent,cancelStripeRecurring} from '../domain/stripe-recurring.ts';
+import {cancelPayPalRecurring} from './paypal-recurring.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 export async function handleStripeRecurringEvent(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
  const e=parseRecurringEvent(raw,signature,secret,nowSeconds);if(!e)return null;const c=await pool.connect();try{await c.query('BEGIN');
@@ -53,6 +54,8 @@ export async function handleStripeRecurringEvent(raw:Buffer,signature:string,sec
 }
 export async function customerRecurringContracts(s:Scope){const r=await pool.query(`SELECT r.id,r.status,r.cancel_at_end,v.name FROM recurring_contracts r JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(r.organisation_id,r.seller_id,r.customer_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(r.organisation_id,r.seller_id,r.version_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND l.user_id=$3`,[s.organisationId,s.sellerId,s.userId]);return r.rows.map(x=>({id:String(x.id),status:String(x.status),cancelAtEnd:Boolean(x.cancel_at_end),name:String(x.name)}));}
 export async function requestRecurringCancellation(s:Scope,id:string,key:string,fetcher:typeof fetch=fetch){
+ const provider=await pool.query("SELECT m.provider FROM recurring_contracts r JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(r.organisation_id,r.seller_id,r.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.id=$3",[s.organisationId,s.sellerId,id]);
+ if(provider.rows[0]?.provider==='paypal'){await cancelPayPalRecurring(s,id,fetcher);return;}
  const r=await pool.query(`SELECT r.*,m.external_account_id FROM recurring_contracts r JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(r.organisation_id,r.seller_id,r.customer_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(r.organisation_id,r.seller_id,r.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.id=$3 AND l.user_id=$4 AND r.status<>'ended' AND m.test_mode AND m.provider='stripe'`,[s.organisationId,s.sellerId,id,s.userId]);if(!r.rowCount)throw Error('recurring_not_found');const row=r.rows[0];
  await cancelStripeRecurring(key,row.external_account_id,row.external_subscription_id,fetcher);
  const c=await pool.connect();try{await c.query('BEGIN');await c.query('UPDATE recurring_contracts SET cancel_at_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,id]);if(row.subscription_id)await c.query('UPDATE commercial_subscriptions SET cancel_at_period_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,row.subscription_id]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}

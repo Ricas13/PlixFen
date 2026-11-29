@@ -1,3 +1,4 @@
+import {reconcileOpenPayPalContracts} from '../../packages/db/paypal-recurring.ts';
 import {refreshSeerrAccounts} from '../../packages/db/seerr.ts';
 import {generateClosedPlatformStatements} from '../../packages/db/platform-billing.ts';
 import {queuePaymentNotices,processNotifications} from '../../packages/db/notifications.ts';
@@ -22,6 +23,7 @@ async function sweep(){
  await deliverPasswordResets();
  await queuePaymentNotices();await processNotifications();
  await refreshSeerrAccounts();
+ await reconcileOpenPayPalContracts();
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state IN ('paid','trial') AND period_end<=now()");
