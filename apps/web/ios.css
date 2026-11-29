@@ -102,3 +102,4 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .caps{list-style:none;padding:0;margin:0;display:grid;gap:12px}.caps small{color:var(--muted);line-height:1.45}
 .tabbar::before{background:color-mix(in srgb,var(--panel) 88%,transparent)}
 .item code{display:block;word-break:break-all;font-size:12px;color:var(--muted);white-space:pre-wrap}
+@media print{.sidebar,.tabbar,.top,.no-print,.banner{display:none!important}.shell{display:block}.main{padding:0}body{background:#fff;color:#000}.card,.invoice{box-shadow:none;border:0;background:#fff}h1{font-size:24px}*{animation:none!important}}

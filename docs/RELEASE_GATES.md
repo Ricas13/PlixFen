@@ -109,7 +109,7 @@ These are **not done**; do not rely on them. Reasons are stated honestly: either
 - Providers: Plex invitation/sharing and suspension (verified against developer.plex.tv: the official PMS API documents no invitation or sharing endpoints, and undocumented plex.tv endpoints are deliberately not used), Emby automated account creation (deliberately unsupported: documented `POST /Users/New` offers no atomic disabled+password-protected creation; staged-account attach only), live certification of all adapters.
 - Seerr: Overseerr (Plex) user import (only Jellyseerr exposes an import-from-Jellyfin endpoint; Plex-backed Seerr users must exist), customer-facing quota display, migration of Seerr accounts between instances, live certification.
 - Migration: post-cutover recovery/reverse migration, live and cross-provider migration, recurring-subscription migration.
-- Security: seller-level (reseller/customer) RLS inside an organisation, independent penetration test.
+- Security: seller-level (reseller/customer) RLS inside an organisation (deliberately not added: capacity, wholesale and checkout accounting legitimately read rows across sellers of one organisation, so seller-scoped policies would break or be bypassed by privileged helper functions; separation is enforced by application checks and covered by attack tests), independent penetration test.
 - Customer self-service: media-account credential self-reset beyond sandbox, Seerr portal beyond links.
 - Platform: tenant metering beyond daily active-customer snapshots, backup-failure staff notifications (alerts exist via metrics).
 - Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.
