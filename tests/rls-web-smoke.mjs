@@ -5,7 +5,7 @@ const request=(path,opts={})=>fetch(base+path,{redirect:'manual',...opts});
 const post=(path,fields,cookie)=>request(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base,Cookie:cookie},body:new URLSearchParams(fields)});
 const login=await request('/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body:new URLSearchParams({email:'admin@example.test',password:'test-password-very-long'})});
 assert.equal(login.status,303);const cookie=login.headers.get('set-cookie').split(';')[0];
-for(const p of ['/','/servers','/libraries','/plans','/customers','/resellers','/wholesale','/operations','/payments','/refund-cases','/reconciliation','/storefront','/security','/billing']){
+for(const p of ['/','/inbox','/servers','/libraries','/plans','/customers','/resellers','/wholesale','/operations','/payments','/refund-cases','/reconciliation','/storefront','/security','/billing']){
  const r=await request(p,{headers:{Cookie:cookie}});assert.equal(r.status,200,p+' under RLS (status '+r.status+' '+(r.headers.get('location')??'')+')');
 }
 const csrf=(await (await request('/servers',{headers:{Cookie:cookie}})).text()).match(/name="csrf" value="([^"]+)"/)[1];

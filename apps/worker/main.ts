@@ -1,3 +1,4 @@
+import {queueLifecycleNotices,deliverCustomerEmails} from '../../packages/db/inbox.ts';
 import {reconcileAllMerchants} from '../../packages/db/reconciliation.ts';
 import {reconcileOpenPayPalContracts} from '../../packages/db/paypal-recurring.ts';
 import {refreshSeerrAccounts} from '../../packages/db/seerr.ts';
@@ -25,6 +26,7 @@ async function sweep(){
  await queuePaymentNotices();await processNotifications();
  await refreshSeerrAccounts();
  await reconcileOpenPayPalContracts();
+ await queueLifecycleNotices();await deliverCustomerEmails().catch(()=>console.warn('Customer email delivery requires review'));
  await reconcileAllMerchants({stripeKey:process.env.STRIPE_TEST_SECRET_KEY||undefined});
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
