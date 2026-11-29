@@ -17,6 +17,8 @@ import {claimJob,finishJob} from '../../packages/db/jobs.ts';
 await migrate();
 let stopping=false;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
+// Isolate optional/auxiliary jobs so one failure never blocks expiry, provisioning or other core steps.
+async function guarded(name:string,fn:()=>Promise<unknown>){try{await fn();}catch{console.warn('Worker step failed and will be retried: '+name);}}
 async function sweep(){
  const lock=await pool.connect();try{
  const acquired=await lock.query('SELECT pg_try_advisory_lock(183761444) AS acquired');if(!acquired.rows[0].acquired)return;
@@ -26,10 +28,10 @@ async function sweep(){
  await deliverPasswordResets();
  await queuePaymentNotices();await processNotifications();
  await refreshSeerrAccounts();
- await reconcileOpenPayPalContracts();
- await runDunning();
- await queueLifecycleNotices();await deliverCustomerEmails().catch(()=>console.warn('Customer email delivery requires review'));
- await reconcileAllMerchants({stripeKey:process.env.STRIPE_TEST_SECRET_KEY||undefined});
+ await guarded('paypal-reconciliation',()=>reconcileOpenPayPalContracts());
+ await guarded('platform-dunning',()=>runDunning());
+ await guarded('lifecycle-notices',()=>queueLifecycleNotices());await guarded('customer-email',()=>deliverCustomerEmails());
+ await guarded('financial-reconciliation',()=>reconcileAllMerchants({stripeKey:process.env.STRIPE_TEST_SECRET_KEY||undefined}));
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state IN ('paid','trial') AND period_end<=now()");
