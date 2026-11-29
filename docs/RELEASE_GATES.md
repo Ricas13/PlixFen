@@ -112,6 +112,6 @@ These are **not done**; do not rely on them. Reasons are stated honestly: either
 - Seerr: Overseerr (Plex) user import (only Jellyseerr exposes an import-from-Jellyfin endpoint; Plex-backed Seerr users must exist), customer-facing quota display, migration of Seerr accounts between instances, live certification.
 - Migration: live and cross-provider migration, recurring-subscription migration, recovery after the original source account has been deleted.
 - Security: seller-level (reseller/customer) RLS inside an organisation (deliberately not added: capacity, wholesale and checkout accounting legitimately read rows across sellers of one organisation, so seller-scoped policies would break or be bypassed by privileged helper functions; separation is enforced by application checks and covered by attack tests), independent penetration test.
-- Customer self-service: media-account credential self-reset beyond sandbox, Seerr portal beyond links.
+- Customer self-service: media-account password self-reset (not built: Jellyfin's admin reset can leave an account passwordless, which this project forbids, and no verified Silo password API documentation was available; the one-time temporary credential reveal exists), Seerr portal beyond links.
 - Platform: tenant metering beyond daily active-customer snapshots, backup-failure staff notifications (alerts exist via metrics).
 - Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.
