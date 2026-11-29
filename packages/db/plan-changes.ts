@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {pool} from './connection.ts';
+import {issueCredit} from './customer-credit.ts';
 import {requireCapacity} from './capacity.ts';
 import {reserveCheckoutFunding,reserveProportionalUpgrade} from './checkout-funding.ts';
 import {catalogue,build} from './storefront.ts';
@@ -49,18 +50,21 @@ export async function changePlan(s:Scope,id:string,target:string){
  let covered=now;for(const seg of segments){const start=new Date(seg.starts_at).getTime(),stop=new Date(seg.ends_at).getTime();if(start>covered)throw Error('change_requires_review');covered=Math.max(covered,stop);}
  if(covered!==end)throw Error('change_requires_review');paidSegments=segments;
  const quote=multiPeriodUpgradeQuote(segments.map(seg=>({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(new Date(seg.ends_at).getTime()),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency})),BigInt(next.priceMinor),BigInt(next.durationDays)*86400000n,next.currency,BigInt(now),BigInt(end));
- if(quote.unusedMinor>0n||quote.additionalMinor>BigInt(Number.MAX_SAFE_INTEGER))throw Error('change_requires_review');
+ if(quote.additionalMinor>BigInt(Number.MAX_SAFE_INTEGER))throw Error('change_requires_review');
+ if(sub.value_carved_until&&new Date(sub.value_carved_until).getTime()>=end)throw Error('change_ineligible');
  if(quote.additionalMinor<50n){
   // Difference below the processor minimum (or zero) and no unused value: apply the upgrade without a charge and record the waived amount.
   // Direct sellers only: reseller upgrades also consume wholesale credits and keep the reviewed path.
   const direct=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",[s.organisationId,s.sellerId]);if(!direct.rowCount)throw Error('change_requires_review');
   await requireCapacity(c,s.organisationId,sub.server_id,s.sellerId,sub.customer_id);
   const scope=[s.organisationId,s.sellerId,id];
-  await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,target,next.priceMinor]);
+  // Unused prepaid value (the new plan costs less for the remaining time than was paid) is kept as customer credit, never destroyed.
+  await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5,value_carved_until=CASE WHEN $6::boolean THEN period_end ELSE value_carved_until END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,target,next.priceMinor,quote.unusedMinor>0n]);
+  await issueCredit(c,{org:s.organisationId,seller:s.sellerId,customer:sub.customer_id,currency:next.currency,amountMinor:quote.unusedMinor,reason:'Unused value from plan change',subscription:id});
   await c.query("INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind,waived_minor) VALUES($1,$2,$3,$4,$5,$6,NULL,'upgrade_zero_charge',$7)",[s.organisationId,s.sellerId,randomUUID(),id,sub.version_id,target,quote.additionalMinor.toString()]);
   if(sub.contract_id)await c.query("INSERT INTO recurring_plan_changes(organisation_id,seller_id,id,contract_id,kind,from_version_id,to_version_id,new_name,new_price_minor,currency,duration_days,effective_from) VALUES($1,$2,$3,$4,'upgrade',$5,$6,$7,$8,$9,$10,$11)",[s.organisationId,s.sellerId,randomUUID(),sub.contract_id,sub.version_id,target,next.name,next.priceMinor,next.currency,next.durationDays,sub.period_end]);
-  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'subscription.upgrade_zero_charge',$4)",[s.organisationId,randomUUID(),s.userId,JSON.stringify({subscriptionId:id,from:sub.version_id,to:target,waivedMinor:quote.additionalMinor.toString()})]);
-  await c.query('COMMIT');return {applied:true as const,name:next.name,waivedMinor:Number(quote.additionalMinor)};
+  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'subscription.upgrade_zero_charge',$4)",[s.organisationId,randomUUID(),s.userId,JSON.stringify({subscriptionId:id,from:sub.version_id,to:target,waivedMinor:quote.additionalMinor.toString(),creditedMinor:quote.unusedMinor.toString()})]);
+  await c.query('COMMIT');return {applied:true as const,name:next.name,waivedMinor:Number(quote.additionalMinor),creditedMinor:Number(quote.unusedMinor)};
  }
  amount=Number(quote.additionalMinor);kind='upgrade';
  }else if(!scheduled||scheduled.target_version_id!==target||next.timing!=='renewal')throw Error('change_ineligible');

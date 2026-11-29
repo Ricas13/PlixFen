@@ -16,7 +16,7 @@ const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg
   await c.query(`GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role}`);
   await c.query(`REVOKE INSERT,UPDATE,DELETE ON schema_migrations FROM ${role}`);
   // Append-only financial and audit history.
-  await c.query(`REVOKE UPDATE,DELETE ON audit_events,credit_entries,payment_events,payment_transactions,paid_value_intervals,subscription_plan_history,recurring_invoice_receipts,reseller_test_funding,wholesale_rate_versions,reseller_membership_receipts,retail_promotion_redemptions FROM ${role}`);
+  await c.query(`REVOKE UPDATE,DELETE ON audit_events,credit_entries,payment_events,payment_transactions,paid_value_intervals,subscription_plan_history,recurring_invoice_receipts,reseller_test_funding,wholesale_rate_versions,reseller_membership_receipts,retail_promotion_redemptions,customer_value_credits,customer_credit_applications FROM ${role}`);
  }
  await c.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
  // Tenant role: no access to cross-tenant operational tables; read-only platform identity.
