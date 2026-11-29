@@ -5,6 +5,7 @@ import {queueLifecycleNotices,deliverCustomerEmails} from '../../packages/db/inb
 import {reconcileAllMerchants} from '../../packages/db/reconciliation.ts';
 import {reconcileOpenPayPalContracts} from '../../packages/db/paypal-recurring.ts';
 import {refreshSeerrAccounts,enforceSeerrEntitlements} from '../../packages/db/seerr.ts';
+import {recheckDomains} from '../../packages/db/custom-domains.ts';
 import {generateClosedPlatformStatements} from '../../packages/db/platform-billing.ts';
 import {queuePaymentNotices,processNotifications} from '../../packages/db/notifications.ts';
 import {processSandboxMigration} from '../../packages/db/migration-execution.ts';
@@ -31,6 +32,7 @@ async function sweep(){
  await queuePaymentNotices();await processNotifications();
  await refreshSeerrAccounts();
  await guarded('seerr-enforcement',()=>enforceSeerrEntitlements());
+ await guarded('custom-domains',()=>recheckDomains());
  await guarded('paypal-reconciliation',()=>reconcileOpenPayPalContracts());
  await guarded('platform-dunning',()=>runDunning());
  if(process.env.ENABLE_STRIPE_TEST_CHECKOUT==='true'&&process.env.STRIPE_TEST_SECRET_KEY)await guarded('recurring-plan-changes',()=>pushRecurringPlanChanges(process.env.STRIPE_TEST_SECRET_KEY!));

@@ -1,5 +1,6 @@
 import {reconcilePayPalRefund} from './paypal-refunds.ts';
 import {randomUUID} from 'node:crypto';
+import {returnOrigin} from './request-origin.ts';
 import {pool} from './connection.ts';
 import {encryptCredential,decryptCredential} from '../domain/media-discovery.ts';
 import {paypalToken,createPayPalOrder,capturePayPalOrder,paypalCaptureEvidence,getPayPalOrder,verifyPayPalWebhook,verifyPayPalWebhookRegistration,type PayPalCredentials} from '../domain/paypal.ts';
@@ -31,7 +32,7 @@ const quote=(q:any)=>({id:String(q.id),amountMinor:Number(q.price_minor),currenc
 export async function openPayPalCheckout(s:Scope,id:string,fetcher:typeof fetch=fetch){
  const q=await owned(s,id);if(q.state!=='pending'||new Date(q.expires_at).getTime()<=Date.now())throw Error('checkout_not_found');
  const marked=await pool.query("UPDATE checkout_intents SET launch_started_at=coalesce(launch_started_at,now()) WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND expires_at>now()",[s.organisationId,s.sellerId,id]);if(!marked.rowCount)throw Error('checkout_state_conflict');
- const cred=credentials(q),token=await paypalToken(cred,fetcher);const order=await createPayPalOrder(cred,quote(q),origin(),token,fetcher);
+ const cred=credentials(q),token=await paypalToken(cred,fetcher);const order=await createPayPalOrder(cred,quote(q),returnOrigin(),token,fetcher);
  const saved=await pool.query("UPDATE checkout_intents SET external_session_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND (external_session_id IS NULL OR external_session_id=$4)",[s.organisationId,s.sellerId,id,order.id]);if(!saved.rowCount)throw Error('checkout_state_conflict');return order;
 }
 // Opens the right PayPal flow for a prepared checkout: one-time order or recurring subscription.

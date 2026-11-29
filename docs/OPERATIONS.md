@@ -105,3 +105,24 @@ Rollback: migrations are not reversible. To roll back after a migration ran, sto
 ## Activity log and live streams
 - `ACTIVITY_RETENTION_DAYS` (7–730, default 90) controls how long portal activity (including client addresses) is kept; rows are pruned opportunistically per workspace. Treat addresses as personal data in your privacy notice.
 - Live stream control uses each media server's stored API key; it must be permitted to read and control sessions. Failures are shown as a generic message and recorded in the audit log as `stream.action_failed`.
+
+## Custom domains for sellers
+Enable by setting `CUSTOM_DOMAIN_TARGET` (a DNS name you control that resolves to this server; sellers point a CNAME at it) and/or
+`CUSTOM_DOMAIN_IPS` (comma-separated A/AAAA addresses, for apex domains). Sellers then add a domain under *Custom domain*, create the TXT
+record `_plixfen-challenge.<their domain>` with the shown token and the routing record, and press Verify (the worker also re-checks every
+10 minutes, so pending domains go live by themselves).
+
+Automatic HTTPS: use the overlay, which runs Caddy with on-demand TLS and asks the app before issuing any certificate:
+```bash
+# .env: PLATFORM_DOMAIN=plix.example.com  PUBLIC_ORIGIN=https://plix.example.com  COOKIE_SECURE=true
+#       TLS_ASK_TOKEN=<16+ random characters>  CUSTOM_DOMAIN_TARGET=domains.example.com
+docker compose -f compose.yaml -f compose.domains.yaml up -d
+```
+Ports 80 and 443 must reach the host, and `domains.example.com` must resolve to it. The overlay sets `TRUSTED_PROXY_HOPS=1` so client
+addresses come from Caddy. If you use your own proxy instead, it must preserve `Host`, terminate TLS for the seller domains, and gate
+certificate issuance on `GET /internal/tls-allowed?token=<TLS_ASK_TOKEN>&domain=<name>` (200 only for the platform host and verified domains).
+
+Security model: a custom domain serves only that seller's storefront and its customers' accounts. Staff cannot sign in on it and staff sessions
+are ignored there; `/platform`, `/metrics`, `/webhooks` and `/internal` do not exist on it and other sellers' shops return 404. Session cookies
+are host-only, so a customer signs in separately on each domain. Stripe and PayPal webhooks, and provider webhook registrations, always use the platform
+`PUBLIC_ORIGIN`. Removing a domain, or DNS no longer matching for three consecutive checks, stops it being served (and stops certificate issuance).

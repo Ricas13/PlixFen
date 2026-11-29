@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
+import {returnOrigin} from './request-origin.ts';
 import {pool} from './connection.ts';
 import {decryptCredential} from '../domain/media-discovery.ts';
 import {paypalToken,type PayPalCredentials} from '../domain/paypal.ts';
@@ -31,7 +32,7 @@ export async function openPayPalRecurringCheckout(s:Scope,id:string,fetcher:type
  const cred=credentials(q),token=await paypalToken(cred,fetcher),planId=await ensurePlan(q,token,fetcher);
  const existing=await pool.query('SELECT external_subscription_id FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3',[s.organisationId,s.sellerId,id]);
  if(existing.rowCount){const sub=await getPayPalSubscription(token,existing.rows[0].external_subscription_id,{planId,checkoutId:id},fetcher);if(sub.status!=='APPROVAL_PENDING')throw Error('checkout_state_conflict');}
- const created=await createPayPalSubscription(token,planId,id,origin(),fetcher);
+ const created=await createPayPalSubscription(token,planId,id,returnOrigin(),fetcher);
  await pool.query("UPDATE checkout_intents SET external_session_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND (external_session_id IS NULL OR external_session_id=$4)",[s.organisationId,s.sellerId,id,created.id]);
  await pool.query("INSERT INTO recurring_contracts(organisation_id,seller_id,id,merchant_id,checkout_id,customer_id,version_id,server_id,provider,external_subscription_id,external_plan_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'awaiting_payment') ON CONFLICT(organisation_id,seller_id,checkout_id) DO NOTHING",[s.organisationId,s.sellerId,randomUUID(),q.merchant_id,id,q.customer_id,q.version_id,q.server_id,q.provider,created.id,planId]);
  const bound=await pool.query('SELECT 1 FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3 AND external_subscription_id=$4',[s.organisationId,s.sellerId,id,created.id]);if(!bound.rowCount)throw Error('checkout_state_conflict');

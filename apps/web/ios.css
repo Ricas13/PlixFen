@@ -216,3 +216,4 @@ table{background:transparent}th,td{border-color:var(--glass-line)!important}
 .filters input:not([type=checkbox]){padding:11px 14px;border-radius:var(--r-md);font:inherit;color:var(--text)}.filters select{padding:11px 14px;font:inherit;color:var(--text)}.check.inline{display:flex;gap:8px;align-items:center;white-space:nowrap}
 
 .quota{display:grid;gap:4px;margin:12px 0}.quota strong{font-size:17px}
+.table-wrap code{white-space:normal;overflow-wrap:anywhere}.banner{margin-bottom:14px}
