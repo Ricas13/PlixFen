@@ -13,6 +13,14 @@ jobs:
       - run: npm install --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - name: Validate Compose files
+        env:
+          POSTGRES_PASSWORD: ci-only-test-password
+          PG_RUNTIME_PASSWORD: ci-only-separate-runtime-password-123
+          PG_SYSTEM_PASSWORD: ci-only-separate-system-password-456
+        run: |
+          docker compose config -q
+          docker compose -f compose.yaml -f compose.secure.yaml config -q
   docker:
     runs-on: ubuntu-latest
     env:

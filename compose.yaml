@@ -48,13 +48,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-  postgres:
-        condition: service_healthy
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    tmpfs:
-      - /tmp
   worker:
     build: .
     init: true
@@ -79,6 +72,9 @@ services:
       SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
       SMTP_FROM: "${SMTP_FROM:-}"
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      ENABLE_STRIPE_TEST_CHECKOUT: "${ENABLE_STRIPE_TEST_CHECKOUT:-false}"
+      STRIPE_TEST_SECRET_KEY: "${STRIPE_TEST_SECRET_KEY:-}"
+      ENABLE_PAYPAL_SANDBOX: "${ENABLE_PAYPAL_SANDBOX:-false}"
       AUTH_ENCRYPTION_KEY: "${AUTH_ENCRYPTION_KEY:-}"
     depends_on:
       postgres:
