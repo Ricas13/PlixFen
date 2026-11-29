@@ -73,6 +73,7 @@ jobs:
           export RCLONE_CONFIG="$RUNNER_TEMP/rclone.conf" PLIXFEN_BACKUP_REMOTE="fixture:$RUNNER_TEMP/offsite"
           bash scripts/backup-offsite.sh
           test "$(find "$RUNNER_TEMP/offsite" -name '*.dump.age' | wc -l)" -eq 1
+          docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen -tAc "SELECT count(*) FROM backup_reports WHERE ok" | grep -qx 1
       - name: Hardened runtime role
         env:
           PG_RUNTIME_PASSWORD: ci-only-separate-runtime-password-123

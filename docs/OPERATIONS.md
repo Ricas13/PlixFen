@@ -54,6 +54,10 @@ Suggested Prometheus alerts:
   for: 1h
 - alert: PlixFenReconciliationStale
   expr: plixfen_reconciliation_last_success_age_seconds > 172800
+- alert: PlixFenBackupFailed
+  expr: plixfen_backup_last_run_ok == 0
+- alert: PlixFenBackupStale
+  expr: absent(plixfen_backup_last_success_age_seconds) or plixfen_backup_last_success_age_seconds > 108000
 - alert: PlixFenRecurringPastDue
   expr: plixfen_recurring_past_due > 10
 - alert: PlixFenNotificationsStuck

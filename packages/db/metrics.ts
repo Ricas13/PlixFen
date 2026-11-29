@@ -13,5 +13,8 @@ export async function renderMetrics(){
  gauge('plixfen_reconciliation_open_findings','Open payment reconciliation findings',[{value:await one("SELECT count(*)::int AS n FROM reconciliation_findings WHERE state='open'")}]);
  gauge('plixfen_wholesale_refund_cases_open','Open wholesale refund cases',[{value:await one("SELECT count(*)::int AS n FROM wholesale_refund_cases WHERE state='open'")}]);
  gauge('plixfen_reconciliation_last_success_age_seconds','Seconds since the last completed reconciliation run',await (async()=>{const r=await pool.query("SELECT extract(epoch FROM now()-max(finished_at)) AS age FROM reconciliation_runs WHERE state='completed'");return r.rows[0]?.age==null?[]:[{value:Math.round(Number(r.rows[0].age))}];})());
+ const bk=await pool.query("SELECT extract(epoch FROM now()-max(finished_at) FILTER (WHERE ok)) AS age,(SELECT ok FROM backup_reports ORDER BY finished_at DESC LIMIT 1) AS last_ok FROM backup_reports");
+ gauge('plixfen_backup_last_success_age_seconds','Seconds since the last verified offsite backup (absent when none reported)',bk.rows[0]?.age==null?[]:[{value:Math.round(Number(bk.rows[0].age))}]);
+ gauge('plixfen_backup_last_run_ok','1 when the most recent backup run succeeded, 0 when it failed (absent when none reported)',bk.rows[0]?.last_ok==null?[]:[{value:bk.rows[0].last_ok?1:0}]);
  return lines.join('\n')+'\n';
 }
