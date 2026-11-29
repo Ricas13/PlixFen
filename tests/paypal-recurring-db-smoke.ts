@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
-import {configurePayPalSandbox,handlePayPalWebhook} from '../packages/db/paypal.ts';
+import {configurePayPalSandbox,handlePayPalWebhook,openPayPalAny} from '../packages/db/paypal.ts';
 import {openPayPalRecurringCheckout,confirmPayPalSubscription,cancelPayPalRecurring,reconcileOpenPayPalContracts} from '../packages/db/paypal-recurring.ts';
 import {prepareTestCheckout} from '../packages/db/payments.ts';
 import {publishVersion} from '../packages/db/storefront.ts';
@@ -41,8 +41,8 @@ try{
  await configurePayPalSandbox(a,credentials,mock);
  // Checkout creation and seller-specific plan/product creation with authoritative readback.
  const checkout=await prepareTestCheckout(u,version,server,'paypal');
- await assert.rejects(openPayPalRecurringCheckout({...u,userId:other},checkout.id,mock),/checkout_not_found/);
- const opened=await openPayPalRecurringCheckout(u,checkout.id,mock);assert.match(opened.url,/^https:\/\/www\.sandbox\.paypal\.com\//);assert.equal(planCalls,1);assert.equal(productCalls,1);
+ await assert.rejects(openPayPalAny({...u,userId:other},checkout.id,mock),/checkout_not_found/);
+ const opened=await openPayPalAny(u,checkout.id,mock);assert.match(opened.url,/^https:\/\/www\.sandbox\.paypal\.com\//);assert.equal(planCalls,1);assert.equal(productCalls,1);
  const contractId=(await q('SELECT id FROM recurring_contracts WHERE checkout_id=$1',[checkout.id])).rows[0].id;
  assert.equal((await q('SELECT status FROM recurring_contracts WHERE id=$1',[contractId])).rows[0].status,'awaiting_payment');
  // Returning from PayPal without an active subscription grants nothing.
@@ -84,7 +84,7 @@ try{
  // Payments after cancellation or for a different amount can never re-open the contract.
  txs.push(tx('SALE4-'+run,'6.00',new Date()));await assert.rejects(confirmPayPalSubscription(u,checkout.id,mock).catch(e=>{throw e;}),/checkout_not_found|recurring_requires_review/);
  // Abandoned approval: checkout expiry releases the contract.
- const checkout2=await prepareTestCheckout(u,version,server,'paypal');await openPayPalRecurringCheckout(u,checkout2.id,mock);const c2=(await q('SELECT id FROM recurring_contracts WHERE checkout_id=$1',[checkout2.id])).rows[0].id;
+ const checkout2=await prepareTestCheckout(u,version,server,'paypal');await openPayPalAny(u,checkout2.id,mock);const c2=(await q('SELECT id FROM recurring_contracts WHERE checkout_id=$1',[checkout2.id])).rows[0].id;
  await q("UPDATE checkout_intents SET expires_at=now()-interval '1 minute' WHERE id=$1",[checkout2.id]);sub.status='APPROVAL_PENDING';txs=[];
  const {syncPayPalContract}=await import('../packages/db/paypal-recurring.ts');await syncPayPalContract(c2,[org,seller],mock);
  assert.equal((await q('SELECT status FROM recurring_contracts WHERE id=$1',[c2])).rows[0].status,'ended');assert.equal((await q('SELECT state FROM checkout_intents WHERE id=$1',[checkout2.id])).rows[0].state,'expired');

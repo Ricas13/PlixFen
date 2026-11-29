@@ -4,7 +4,7 @@ import {pool} from './connection.ts';
 import {encryptCredential,decryptCredential} from '../domain/media-discovery.ts';
 import {paypalToken,createPayPalOrder,capturePayPalOrder,paypalCaptureEvidence,getPayPalOrder,verifyPayPalWebhook,verifyPayPalWebhookRegistration,type PayPalCredentials} from '../domain/paypal.ts';
 import {settleVerifiedOneTime} from './payments.ts';
-import {syncPayPalContract} from './paypal-recurring.ts';
+import {syncPayPalContract,openPayPalRecurringCheckout} from './paypal-recurring.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 const key=()=>process.env.AUTH_ENCRYPTION_KEY??'';
 const origin=()=>process.env.PUBLIC_ORIGIN??'';
@@ -33,6 +33,12 @@ export async function openPayPalCheckout(s:Scope,id:string,fetcher:typeof fetch=
  const marked=await pool.query("UPDATE checkout_intents SET launch_started_at=coalesce(launch_started_at,now()) WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND expires_at>now()",[s.organisationId,s.sellerId,id]);if(!marked.rowCount)throw Error('checkout_state_conflict');
  const cred=credentials(q),token=await paypalToken(cred,fetcher);const order=await createPayPalOrder(cred,quote(q),origin(),token,fetcher);
  const saved=await pool.query("UPDATE checkout_intents SET external_session_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND (external_session_id IS NULL OR external_session_id=$4)",[s.organisationId,s.sellerId,id,order.id]);if(!saved.rowCount)throw Error('checkout_state_conflict');return order;
+}
+// Opens the right PayPal flow for a prepared checkout: one-time order or recurring subscription.
+export async function openPayPalAny(s:Scope,id:string,fetcher:typeof fetch=fetch){
+ const r=await pool.query("SELECT billing_mode FROM checkout_intents q JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(q.organisation_id,q.seller_id,q.customer_id) WHERE q.organisation_id=$1 AND q.seller_id=$2 AND q.id=$3 AND l.user_id=$4",[s.organisationId,s.sellerId,id,s.userId]);
+ if(!r.rowCount)throw Error('checkout_not_found');
+ return r.rows[0].billing_mode==='recurring'?openPayPalRecurringCheckout(s,id,fetcher):openPayPalCheckout(s,id,fetcher);
 }
 export async function capturePayPalCheckout(s:Scope,id:string,fetcher:typeof fetch=fetch){
  const q=await owned(s,id);if(!q.external_session_id)throw Error('checkout_not_found');const cred=credentials(q),token=await paypalToken(cred,fetcher);
