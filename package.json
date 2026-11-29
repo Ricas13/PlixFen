@@ -11,7 +11,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "worker": "node --experimental-strip-types apps/worker/main.ts",
-    "rotate-keys": "node --experimental-strip-types apps/migrate/rotate-keys.ts"
+    "rotate-keys": "node --experimental-strip-types apps/migrate/rotate-keys.ts",
+    "certify": "node --experimental-strip-types apps/certify/main.ts"
   },
   "devDependencies": {
     "typescript": "5.8.3",
