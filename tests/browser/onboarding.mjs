@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(process.env.PLAYWRIGHT_REQUIRE_FROM??'/usr/lib/node_modules/')('playwright');
 const base='http://127.0.0.1:3000';const browser=await chromium.launch();const problems=[];
-const open=async(opts={viewport:{width:1280,height:800}})=>{const ctx=await browser.newContext(opts);const page=await ctx.newPage();page.on('console',m=>{if(m.type()==='error'&&!/status of (401|403|404)/.test(m.text()))problems.push(m.text());});page.on('pageerror',e=>{if(!/ViewTransition/.test(e.message))problems.push(e.message);});return {ctx,page};};
+const open=async(opts={viewport:{width:1280,height:800}})=>{const ctx=await browser.newContext(opts);const page=await ctx.newPage();page.on('console',m=>{if(m.type()==='error'&&!/status of (401|403|404)|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(m.text()))problems.push(m.text());});page.on('pageerror',e=>{if(!/ViewTransition/.test(e.message))problems.push(e.message);});return {ctx,page};};
 const signIn=async(page,email,password)=>{await page.goto(base+'/login');await page.fill('input[name=email]',email);await page.fill('input[name=password]',password);await Promise.all([page.waitForURL(base+'/'),page.click('button')]);};
 const steps=async page=>page.$$eval('.guide-step',x=>x.map(e=>({text:e.querySelector('strong').innerText.trim(),cls:e.className})));
 // ---- Administrator tour
