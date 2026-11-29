@@ -103,3 +103,27 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .tabbar::before{background:color-mix(in srgb,var(--panel) 88%,transparent)}
 .item code{display:block;word-break:break-all;font-size:12px;color:var(--muted);white-space:pre-wrap}
 @media print{.sidebar,.tabbar,.top,.no-print,.banner{display:none!important}.shell{display:block}.main{padding:0}body{background:#fff;color:#000}.card,.invoice{box-shadow:none;border:0;background:#fff}h1{font-size:24px}*{animation:none!important}}
+/* Guided onboarding */
+.guide{padding:22px}.guide-head p{margin:6px 0 14px}
+.guide-progress{display:block;width:100%;height:8px;border:0;border-radius:4px;appearance:none;-webkit-appearance:none;background:color-mix(in srgb,var(--text) 8%,transparent);overflow:hidden}
+.guide-progress::-webkit-progress-bar{background:color-mix(in srgb,var(--text) 8%,transparent);border-radius:4px}
+.guide-progress::-webkit-progress-value{background:var(--accent);border-radius:4px;transition:width .6s var(--ease-ios)}
+.guide-progress::-moz-progress-bar{background:var(--accent);border-radius:4px}
+.guide-steps{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:2px}
+.guide-step{display:flex;gap:14px;padding:12px 10px;border-radius:16px;transition:background .3s var(--ease-ios)}
+.guide-step.current{background:var(--soft)}
+.step-mark{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--muted)}
+.step-mark.done{background:#34c759;color:#fff;animation:pop .45s var(--spring) both}.step-mark.skipped{background:transparent;border:1px dashed var(--line)}
+.guide-step.done strong,.guide-step.skipped strong{color:var(--muted)}
+.guide-step p{margin:4px 0 8px;font-size:14px}.guide-step strong{display:block}
+.step-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.step-actions form,.coach-actions form,.guide-foot form{margin:0;display:inline-flex}
+.button.small{padding:7px 12px;font-size:13px;border-radius:11px;box-shadow:none}
+.guide-foot{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.guide-mini{margin:0 0 18px;font-size:13px}.guide-mini a{color:var(--accent);font-weight:600}
+.coach{position:fixed;z-index:70;right:24px;bottom:24px;width:min(360px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--hair);border-radius:22px;box-shadow:0 20px 60px #0a143040;padding:16px 18px;animation:pop .5s var(--spring) both}
+.coach:focus{outline:none}
+.coach-step{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+.coach h3{margin:4px 0 6px}.coach p{font-size:14px;margin:0 0 12px}
+.coach-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.coach-close{margin-left:auto;font-size:13px;color:var(--muted)}
+.coach-spot{position:fixed;z-index:65;border-radius:18px;pointer-events:none;box-shadow:0 0 0 9999px rgba(10,14,30,.42),0 0 0 3px var(--accent);transition:top .45s var(--ease-ios),left .45s var(--ease-ios),width .45s var(--ease-ios),height .45s var(--ease-ios)}
+@media(max-width:760px){.coach{left:12px;right:12px;width:auto;bottom:calc(var(--tab-h) + 24px + env(safe-area-inset-bottom))}}

@@ -33,6 +33,9 @@ assert.equal(await status(call('POST','/platform/finance/issue',adminA,{statemen
  // Tenant identity switching only between own memberships.
  assert.equal(await status(call('POST','/switch',custA,{org:B,seller:sb})),403);
  assert.equal((await q('SELECT organisation_id FROM web_sessions WHERE user_id=$1',[custA.u])).rows[0].organisation_id,A);
+ // Onboarding endpoints only act on the caller's own tour and validate step ids.
+ assert.equal(await status(call('POST','/onboarding/skip',custA,{step:'server'})),400,'customers cannot touch administrator steps');assert.equal(await status(call('POST','/onboarding/done',adminA,{step:'server'})),400,'detectable steps cannot be faked');assert.equal(await status(call('POST','/onboarding/skip',adminA,{step:'plan'},{csrf:false})),403);assert.equal(await status(call('POST','/onboarding/skip',null,{step:'plan'})),303,'anonymous requests are sent to sign in');
+ assert.equal((await q("SELECT count(*)::int AS n FROM onboarding_state WHERE organisation_id=$1",[B])).rows[0].n,0,'no cross-tenant onboarding writes');
  // CSRF and origin checks.
  assert.equal(await status(call('POST','/storefront/branding',adminA,{name:'x',accent:'#0a7d3b',logo:''},{csrf:false})),403);
  assert.equal(await status(call('POST','/storefront/branding',adminA,{name:'x',accent:'#0a7d3b',logo:''},{origin:'https://evil.example'})),403);

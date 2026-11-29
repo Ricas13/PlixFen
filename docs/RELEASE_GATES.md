@@ -89,6 +89,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Wholesale membership repricing worker job and corrected receipt amounts
 - [x] Security-event auditing (failed sign-ins, failed MFA, MFA enable/disable, password change/reset, per workspace, no sensitive metadata) with administrator notifications for repeated failures and MFA removal; backup outcome reporting with metrics/alerts
 - [x] Encryption-key rotation tool (`npm run rotate-keys`): context-bound re-encryption of all stored secrets, dry run, all-or-nothing, idempotent
+- [x] Guided onboarding for administrators, resellers and customers: per-user persisted checklist (progress derived from real data), coachmark that highlights the exact form to use, skip step / skip whole guide / restart, mobile layout, and a Getting started page; real-browser and database tests
 - [x] Explicit provider capability matrix (Jellyfin watchdog is not a hard limit; Emby has no automated secure creation; Plex has no per-user stream limits)
 - [x] HTTP-level cross-tenant/role/CSRF/session attack tests, run against the RLS-enforced stack in CI
 - [ ] Live end-to-end and legal/commercial certification

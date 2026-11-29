@@ -13,3 +13,21 @@
 })();
 (()=>{const badges=document.querySelectorAll('[data-inbox-badge]');if(!badges.length)return;fetch('/inbox/count',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.unread>0)badges.forEach(b=>{b.textContent=d.unread>99?'99+':String(d.unread);b.hidden=false;});}).catch(()=>{});})();
 document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.closest('[data-print]'))window.print();});
+// Guided onboarding coachmark: spotlight the target element and keep the tip card in view. Works without JS as a plain card.
+(()=>{
+ const card=document.querySelector('[data-coach]');if(!card)return;
+ const parts=(card.dataset.target||'').split(/,(?![^\[]*\])/).map(x=>x.trim()).filter(Boolean);
+ let target=null;for(const sel of parts){try{const el=document.querySelector('main '+sel)||document.querySelector(sel);if(el){target=el;break;}}catch{/* invalid selector: ignore */}}
+ card.tabIndex=-1;card.focus({preventScroll:true});
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ addEventListener('keydown',e=>{if(e.key==='Escape'){const c=card.querySelector('.coach-close');if(c)c.click();}});
+ if(!target)return;
+ const big=()=>{const r=target.getBoundingClientRect();return r.width*r.height>innerWidth*innerHeight*0.55||target.tagName==='MAIN';};
+ if(big())return; // a whole page: just show the card
+ const spot=document.createElement('div');spot.className='coach-spot';document.body.appendChild(spot);
+ const place=()=>{const r=target.getBoundingClientRect(),pad=10;Object.assign(spot.style,{top:(r.top-pad)+'px',left:(r.left-pad)+'px',width:(r.width+pad*2)+'px',height:(r.height+pad*2)+'px'});};
+ const narrow=matchMedia('(max-width: 760px)').matches;
+ target.scrollIntoView({behavior:reduce?'auto':'smooth',block:narrow?'start':'center'});if(narrow)setTimeout(()=>scrollBy(0,-90),50);
+ place();let raf=0;const upd=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(place);};
+ addEventListener('scroll',upd,{passive:true});addEventListener('resize',upd);setTimeout(place,500);setTimeout(place,900);
+})();
