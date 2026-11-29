@@ -95,3 +95,5 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .sheet-panel form.editor{max-width:none}.sheet-panel .button{width:100%}
 .badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#ff3b30;color:#fff;font-size:12px;font-weight:700;display:inline-grid;place-items:center;animation:pop .45s var(--spring) both}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:8px;vertical-align:middle}
+.hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
+.shop-actions{display:flex;gap:10px;align-items:center}.shop-actions form{margin:0}
