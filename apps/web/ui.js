@@ -1,5 +1,27 @@
 // Progressive enhancement only; every page works without JavaScript.
 (()=>{
+
+ document.documentElement.classList.add('js');
+ // Help balloons: one floating element for every [data-tip], so nothing is clipped by scrolling containers.
+ const box=document.createElement('div');box.className='tipbox';box.setAttribute('role','tooltip');box.hidden=true;document.body.appendChild(box);let cur=null;
+ const place=el=>{box.textContent=el.getAttribute('data-tip');box.hidden=false;const r=el.getBoundingClientRect(),b=box.getBoundingClientRect(),m=10;let x=r.left+r.width/2-b.width/2;x=Math.max(m,Math.min(x,innerWidth-b.width-m));let y=r.top-b.height-10,below=false;if(y<m){y=r.bottom+10;below=true;}box.style.left=x+'px';box.style.top=y+'px';box.classList.toggle('below',below);box.style.setProperty('--ax',Math.max(14,Math.min(b.width-14,r.left+r.width/2-x))+'px');box.classList.add('show');cur=el;};
+ const hide=()=>{box.classList.remove('show');box.hidden=true;cur=null;};
+ document.addEventListener('pointerover',e=>{const el=e.target.closest&&e.target.closest('[data-tip]');if(el&&el!==cur&&e.pointerType!=='touch')place(el);else if(!el&&cur)hide();});
+ document.addEventListener('focusin',e=>{const el=e.target.closest&&e.target.closest('[data-tip]');if(el)place(el);});
+ document.addEventListener('focusout',hide);document.addEventListener('keydown',e=>{if(e.key==='Escape')hide();});document.addEventListener('scroll',()=>{if(!cur)return;const r=cur.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)hide();else place(cur);},{passive:true,capture:true});
+ document.addEventListener('pointerdown',e=>{const el=e.target.closest&&e.target.closest('.tip');if(el&&e.pointerType==='touch'){e.preventDefault();cur===el?hide():(el.focus(),place(el));}else if(!e.target.closest('[data-tip]'))hide();});
+ // Growth charts: staggered bar growth and a hover crosshair with a readout.
+ document.querySelectorAll('.gv-bar').forEach((b,i)=>{b.style.animationDelay=Math.min(i*30,600)+'ms';});
+ document.querySelectorAll('.gv-line').forEach(l=>{l.style.strokeDasharray='1';l.style.strokeDashoffset='1';l.getBoundingClientRect();l.style.transition='stroke-dashoffset 1.2s cubic-bezier(.32,.72,0,1)';requestAnimationFrame(()=>{l.style.strokeDashoffset='0';});});
+ document.querySelectorAll('figure.gv[data-gv]').forEach(fig=>{
+  let d;try{d=JSON.parse(fig.getAttribute('data-gv'));}catch{return;}
+  const svg=fig.querySelector('svg'),wrap=fig.querySelector('.gv-wrap'),tip=fig.querySelector('.gv-tip'),cross=svg.querySelector('.gv-cross'),dots=[...svg.querySelectorAll('.gv-dot')];if(!svg||!tip)return;
+  const move=e=>{const r=svg.getBoundingClientRect(),sx=(e.clientX-r.left)*d.w/r.width;let k=0,best=1e9;d.xs.forEach((x,i)=>{const dd=Math.abs(x-sx);if(dd<best){best=dd;k=i;}});
+   cross.removeAttribute('hidden');cross.setAttribute('x1',d.xs[k]);cross.setAttribute('x2',d.xs[k]);dots.forEach((c,j)=>{c.removeAttribute('hidden');c.setAttribute('cx',d.xs[k]);c.setAttribute('cy',d.series[j].ys[k]);});
+   tip.hidden=false;tip.textContent='';const t=document.createElement('strong');t.textContent=d.labels[k];tip.appendChild(t);d.series.forEach(se=>{const row=document.createElement('span');row.textContent=(d.series.length>1?se.name+': ':'')+se.text[k];tip.appendChild(row);});
+   const wr=wrap.getBoundingClientRect(),px=d.xs[k]/d.w*r.width+(r.left-wr.left);const tw=tip.offsetWidth;tip.style.left=Math.max(0,Math.min(px-tw/2,wr.width-tw))+'px';tip.style.top='4px';};
+  const leave=()=>{cross.setAttribute('hidden','');dots.forEach(c=>c.setAttribute('hidden',''));tip.hidden=true;};
+  svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',move);svg.addEventListener('pointerleave',leave);});
  document.querySelectorAll('[data-w]').forEach(e=>{e.style.width=e.getAttribute('data-w')+'%';});
  const ar=document.querySelector('[data-autorefresh]');
  if(ar){const sec=Math.max(5,Number(ar.getAttribute('data-autorefresh'))||20);setInterval(()=>{const a=document.activeElement;if(document.hidden||(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))||document.querySelector('details[open]'))return;location.reload();},sec*1000);}

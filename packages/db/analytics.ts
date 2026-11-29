@@ -26,3 +26,49 @@ export async function platformAnalytics(user:string,months=12,usageDays=60){
  const um=new Map<string,number>(u.rows.map(r=>[r.d,Number(r.n)]));
  return {revenue,usage:range.map(d=>({label:d.slice(5),value:um.get(d)??0}))};
 }
+
+// ---- Growth analytics (one seller's own storefront; time frames 7d / 30d / 90d / 12m) ----
+export const growthRanges={'7d':{n:7,unit:'day'},'30d':{n:30,unit:'day'},'90d':{n:13,unit:'week'},'12m':{n:12,unit:'month'}} as const;
+export type GrowthRange=keyof typeof growthRanges;
+export const isGrowthRange=(x:string):x is GrowthRange=>Object.hasOwn(growthRanges,x);
+export type Bucket={start:Date;end:Date;label:string};
+// Buckets end at the start of the next period so "end" is an exclusive bound; the last bucket ends tomorrow 00:00 UTC.
+export function buckets(range:GrowthRange,now=new Date()):Bucket[]{
+ const {n,unit}=growthRanges[range];const base=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());const out:Bucket[]=[];
+ for(let i=n-1;i>=0;i--){
+  let start:Date,end:Date;
+  if(unit==='day'){start=new Date(base-i*86400000);end=new Date(start.getTime()+86400000);}
+  else if(unit==='week'){end=new Date(base+86400000-i*7*86400000);start=new Date(end.getTime()-7*86400000);}
+  else{start=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-i,1));end=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-i+1,1));}
+  const label=unit==='month'?start.toISOString().slice(0,7):start.toISOString().slice(5,10);out.push({start,end,label});
+ }
+ return out;
+}
+export type GrowthSeries={label:string;value:number}[];
+export type Growth={range:GrowthRange;currency:string|null;customers:GrowthSeries;paying:GrowthSeries;streams:GrowthSeries;sales:GrowthSeries;profit:GrowthSeries;revenue:GrowthSeries;topPlans:{name:string;sales:number}[];totals:{customers:number;paying:number;streams:number;sales:number;profit:number;revenue:number}};
+export async function sellerGrowth(org:string,seller:string,range:GrowthRange):Promise<Growth>{
+ if(!isGrowthRange(range))throw Error('invalid_range');
+ const bs=buckets(range);const ends=bs.map(b=>b.end),starts=bs.map(b=>b.start);const first=starts[0]!;
+ const lab=bs.map(b=>b.label);const fill=(m:Map<number,number>):GrowthSeries=>bs.map((b,i)=>({label:b.label,value:m.get(i+1)??0}));
+ const toMap=(rows:any[],k='n')=>new Map<number,number>(rows.map(r=>[Number(r.i),Number(r[k])]));
+ // End-of-period snapshots (counts as at each bucket's end, so they only grow with real activity).
+ const cust=await pool.query("SELECT b.i,count(c.id)::int AS n FROM unnest($3::timestamptz[]) WITH ORDINALITY b(e,i) JOIN customer_accounts c ON c.organisation_id=$1 AND c.seller_id=$2 AND c.created_at<least(b.e,now()) GROUP BY b.i",[org,seller,ends]);
+ // Distinct active paid subscriptions per snapshot; streams come from the plan the subscription is on.
+ const live=await pool.query("SELECT i,count(DISTINCT customer_id)::int AS n,coalesce(sum(streams),0)::int AS streams FROM (SELECT DISTINCT b.i,s.id,s.customer_id,v.streams FROM unnest($3::timestamptz[]) WITH ORDINALITY b(e,i) JOIN paid_value_intervals p ON p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at<least(b.e,now()) AND p.ends_at>least(b.e,now())-interval '1 second' JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(p.organisation_id,p.seller_id,p.subscription_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id)) t GROUP BY i",[org,seller,ends]);
+ // Plan sales = paid periods that started in each bucket; top plans over the whole range.
+ const sales=await pool.query("SELECT b.i,count(p.id)::int AS n FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN paid_value_intervals p ON p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at>=b.s AND p.starts_at<b.e GROUP BY b.i",[org,seller,starts,ends]);
+ const top=await pool.query("SELECT v.name,count(p.id)::int AS sales FROM paid_value_intervals p JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(p.organisation_id,p.seller_id,p.subscription_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at>=$3 GROUP BY v.name ORDER BY 2 DESC,1 LIMIT 5",[org,seller,first]);
+ // Money, in the seller's main currency: payments received + wholesale sold - refunds - wholesale bought.
+ const cur=await pool.query("SELECT currency FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND settled_at>=$3 GROUP BY currency ORDER BY sum(amount_minor) DESC LIMIT 1",[org,seller,first]);
+ const currency:string|null=cur.rows[0]?.currency??null;
+ const money=async(sql:string)=>currency?toMap((await pool.query(sql,[org,seller,starts,ends,currency])).rows,'m'):new Map<number,number>();
+ const received=await money("SELECT b.i,coalesce(sum(t.amount_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN payment_transactions t ON t.organisation_id=$1 AND t.seller_id=$2 AND t.currency=$5 AND t.settled_at>=b.s AND t.settled_at<b.e GROUP BY b.i");
+ const refunded=await money("SELECT b.i,coalesce(sum(r.refunded_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN payment_refund_totals r ON r.organisation_id=$1 AND r.seller_id=$2 AND r.updated_at>=b.s AND r.updated_at<b.e JOIN payment_transactions t ON (t.organisation_id,t.seller_id,t.id)=(r.organisation_id,r.seller_id,r.payment_id) AND t.currency=$5 GROUP BY b.i");
+ const wholesaleIn=await money("SELECT b.i,coalesce(sum(f.price_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN reseller_funding_purchases f ON f.organisation_id=$1 AND f.merchant_seller_id=$2 AND f.state='settled' AND f.currency=$5 AND f.settled_at>=b.s AND f.settled_at<b.e GROUP BY b.i");
+ const wholesaleOut=await money("SELECT b.i,coalesce(sum(f.price_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN reseller_funding_purchases f ON f.organisation_id=$1 AND f.seller_id=$2 AND f.state='settled' AND f.currency=$5 AND f.settled_at>=b.s AND f.settled_at<b.e GROUP BY b.i");
+ const revenueM=new Map<number,number>(),profitM=new Map<number,number>();
+ bs.forEach((_,k)=>{const i=k+1,inc=(received.get(i)??0)+(wholesaleIn.get(i)??0);revenueM.set(i,inc);profitM.set(i,inc-(refunded.get(i)??0)-(wholesaleOut.get(i)??0));});
+ const customers=fill(toMap(cust.rows)),paying=fill(toMap(live.rows)),streams=fill(toMap(live.rows,'streams')),salesS=fill(toMap(sales.rows)),profit=fill(profitM),revenue=fill(revenueM);
+ const sum=(a:GrowthSeries)=>a.reduce((x,p)=>x+p.value,0);const lastOf=(a:GrowthSeries)=>a.at(-1)?.value??0;
+ return {range,currency,customers,paying,streams,sales:salesS,profit,revenue,topPlans:top.rows.map(r=>({name:String(r.name),sales:Number(r.sales)})),totals:{customers:lastOf(customers),paying:lastOf(paying),streams:lastOf(streams),sales:sum(salesS),profit:sum(profit),revenue:sum(revenue)}};
+}

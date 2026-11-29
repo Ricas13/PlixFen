@@ -1,0 +1,56 @@
+// Plain-language help balloons. Tips attach automatically to form labels, checkboxes and section headings by their visible text, so
+// every settings form explains itself without per-page work. Pure markup (CSS hover/focus/tap); no script needed.
+const esc=(x:string)=>x.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+const price='Type the price in pence or cents. 600 means 6.00.';
+const streams='How many devices can watch at the same time on one account.';
+const pw='At least 16 characters. A few random words joined together works well.';
+const code='The 6-digit code from your authenticator app. Lost your phone? Use a recovery code.';
+const L:Record<string,string>={
+ 'plan name':'The name customers see, for example "Standard".','price in minor currency units':price,'price in minor units':price,'price in minor units (e.g. 600 = £6)':price,
+ 'duration (days)':'How long one purchase lasts. 30 is about a month.','exact duration in days':'How long one purchase lasts, in days.',
+ 'simultaneous streams':streams,'streams (leave blank to inherit)':streams+' Leave blank to use the plan setting.','maximum streams per customer':streams,'exact streams (fixed) / included streams (formula)':streams,
+ 'billing':'One-time is paid once. Recurring renews by itself until cancelled.','provider':'The media app this is for: Jellyfin, Plex, Emby or Silo.','currency':'The currency customers pay in.',
+ 'server':'Which of your media servers this applies to.','choose server location':'Which of your servers the customer will use.','location':'A friendly name for this server, such as "Main server".',
+ 'server base url':'The web address of your media server, for example https://media.example.com.','api key':'A key from your media server that lets PlixFen manage accounts. It is stored encrypted and never shown again.',
+ 'domain (for example shop.example.com)':'The address you want customers to visit. You will get two DNS records to add at your domain provider.',
+ 'email':'Used to sign in and to receive notices.','administrator email':'Used to sign in and to receive notices.','password':pw,'password (16+ characters)':pw,'new password':pw,'current password':'Your current password, to confirm it is you.',
+ 'authenticator or recovery code':code,'authenticator or recovery code (if enabled)':code+' Leave empty if you have not turned this on.','six-digit authenticator code':code,
+ 'name':'What to call this. Customers may see it.','your name':'Shown on your account.','display name':'The name shown to you and on your receipts.','storefront name':'The name shown at the top of your plans page.','business name':'Your business or brand name.','organisation name':'The name of this workspace.',
+ 'accent colour':'The colour of buttons and highlights on your plans page.','logo url (https, optional)':'A link to your logo image (must start with https). Optional.',
+ 'promotion code (optional)':'Have a discount code? Enter it here.','code':'The code customers type to get the discount.','valid for days':'How many days the code works for.','total usage limit':'How many times this can be used in total.','limit per customer':'How many times one customer can use it.',
+ 'discount type':'A percentage off, or a fixed amount off.','percentage (1–99) or minor currency units':'For a percentage, enter 1 to 99. For a fixed amount, enter pence or cents.',
+ 'hours':'How long the trial lasts, in hours.','trial hours':'How long the trial lasts, in hours.','duration in hours (0 = permanent)':'How long this lasts in hours. Enter 0 to make it permanent.',
+ 'grace days':'Extra days of access after a payment fails before access stops.','customer expiry notice (days before)':'How many days before a plan ends customers get a reminder.','low wholesale credit warning below':'You get a warning when your credit balance drops below this number.',
+ 'maximum active customers (optional)':'Limit how many customers can be active at once. Leave empty for no limit.','daily registration cap':'Limits how many new sign-ups are allowed per day. Helps stop abuse.',
+ 'customer limit (membership only)':'The most customers this reseller may have with a membership.','funding mode':'How this reseller pays: credits they top up, or a membership.','pricing mode':'How the price is worked out.','model':'How this reseller is billed.',
+ 'legal name':'Your registered business name, printed on invoices.','tax registration number':'Your VAT or tax number, printed on invoices.','tax rate (basis points, 2000 = 20%)':'Tax rate in hundredths of a percent. 2000 means 20%.','invoice prefix':'Letters at the start of each invoice number, for example INV.','payment terms (days)':'How many days customers have to pay an invoice.','tax label':'What the tax is called on invoices, for example VAT.','reason if no tax is charged':'Required if you do not charge tax. Printed on invoices.','tax treatment':'Whether prices include tax or tax is added on top.',
+ 'sandbox client id':'From your PayPal developer dashboard (sandbox app).','sandbox client secret':'From your PayPal developer dashboard. Stored encrypted.','registered webhook id':'The ID of the PayPal webhook you created for this site.','paypal merchant id':'Your PayPal merchant ID, from your PayPal account.',
+ 'seerr base url':'The web address of your Seerr (or Jellyseerr) site.','seerr api key':'The admin API key from Seerr settings. Stored encrypted.','movie requests per period (blank = seerr default)':'How many movies a customer may request per period. Blank keeps the Seerr default.','movie period (days)':'The period for the movie limit, in days.','tv requests per period':'How many TV shows a customer may request per period.','tv period (days)':'The period for the TV limit, in days.',
+ 'discord webhook url or telegram bot token':'Where notifications are sent. Stored encrypted.','telegram chat id (telegram only)':'The chat that should receive Telegram messages.',
+ 'period start (utc)':'When the period begins.','payment reference':'A reference to find this payment later.','payment instructions':'What customers should do to pay you.','payment method':'How the customer paid.',
+ 'allow public registration':'Let new customers create their own account from your plans page.','auto-suspend':'Automatically pause access when a payment is overdue.','email me':'Send notices to your email as well as the inbox.','enforce subscription entitlements':'Seerr permissions follow the customer\'s plan: no plan, no requests.','security events only':'Show only sign-ins, password and security changes.','errors only':'Show only requests that failed.',
+ 'replace library access with the selected groups':'Removes any other libraries and gives only the ones you picked.','test-only server (no live payments)':'Keeps this server in test mode: no real money is taken.',
+ 'message':'Shown on the viewer\'s screen.','maximum streams':streams,'action':'What should happen.','reason':'A short note for your records.','note':'Write what you saw so it can be reviewed later.'
+};
+const H:Record<string,string>={
+ 'add server':'Connect a media server so you can sell access to it.','connect server':'Give PlixFen the address and a key so it can find your libraries.','add group':'A group bundles libraries, like "Movies", so plans can include them.','map library group':'Tell PlixFen which real library on each server belongs to the group.',
+ 'new plan':'A plan is what customers buy: how long, how many streams, and which libraries.','publish a plan':'Make a draft visible on your plans page so customers can buy it.','archive plan':'Hide a plan from new customers. Existing customers keep it.','subscription plans':'What you are selling right now.',
+ 'new promotion':'Create a discount code for customers.','add customer':'Create a customer account yourself.','invite customer':'Send a one-time link so the customer can set their own password.','add reseller':'Give someone their own storefront to sell your plans.','invite reseller':'Send a one-time link so they can set their own password.',
+ 'customer registration':'Let people sign up by themselves.','storefront branding':'Your name, logo and colour on your plans page.','change password':'Pick a new password for your account.','recurring billing':'Plans that renew automatically.','change your subscription':'Switch to another plan. Upgrades take effect now; downgrades at renewal.',
+ 'media requests':'Ask for new movies and shows through Seerr.','payment history':'Your payments and receipts.','pending checkouts':'Purchases that were started but not paid yet.','resource grants':'What a reseller is allowed to sell.','individual entitlement override':'Temporarily give one customer more access without changing their plan.',
+ 'suspend or restore access':'Pause or resume a customer\'s access.','notification thresholds':'When PlixFen should warn you.','email notifications':'Choose which emails you receive.','issuer and tax':'Your business and tax details for invoices.','add a domain':'Use your own web address for your plans page.','connect paypal sandbox':'Test PayPal payments with sandbox credentials. No real money.','connect existing stripe test account':'Test card payments with a Stripe test account. No real money.'
+};
+const tipHtml=(t:string)=>'<span class="tip" tabindex="0" role="note" aria-label="'+esc(t)+'" data-tip="'+esc(t)+'">?</span>';
+const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ');
+export const tipFor=(label:string)=>L[norm(label)];
+export function helpify(html:string){
+ return html
+  .replace(/(<label(?:\s[^>]*)?>)([^<]{2,100})(<(?:input|select|textarea)\b)/g,(m,a,text,b)=>{const t=tipFor(text);return t?a+text+tipHtml(t)+b:m;})
+  .replace(/(<label class="check[^"]*">)(<input\b[^>]*>)\s*([^<]{2,100})(?=<|$)/g,(m,a,input,text)=>{const t=tipFor(text);return t?a+input+' '+text+tipHtml(t):m;})
+  .replace(/<h2>([^<]{2,60})<\/h2>/g,(m,text)=>{const t=H[norm(text)];return t?'<h2>'+text+tipHtml(t)+'</h2>':m;});
+}
+export const navTips:Record<string,string>={
+ '/':'Your home page with the most important numbers.','/getting-started':'A short guided setup. You can skip any step.','/inbox':'Notices and things that need your attention.','/growth':'Customers, streams, plans and profit over time.','/streams':'See who is watching right now. Pause, stop or message a stream.',
+ '/servers':'The media servers you sell access to.','/libraries':'Bundles of libraries, like "Movies", that plans can include.','/operations':'Health checks and background jobs.','/plans':'What customers can buy.','/promotions':'Discount codes.','/trials':'Free trial passes.','/customers':'Your customers and their access.','/resellers':'People who sell your plans.','/wholesale':'Credits and memberships for resellers.',
+ '/refund-cases':'Refunds that need a decision.','/reconciliation':'Check that payments match your payment provider.','/payments':'Connect how you get paid.','/storefront':'Your public plans page.','/domains':'Use your own web address.','/security':'Password and two-step sign-in.','/accounts':'Your accounts and storefronts.','/audit':'A record of important changes.','/activity':'Who visited which page, and when.','/billing':'Your PlixFen bill.','/seerr':'Movie and show requests.','/notifications':'Discord and Telegram alerts.'
+};

@@ -6,7 +6,8 @@ const {chromium}=createRequire(process.env.PLAYWRIGHT_REQUIRE_FROM??'/usr/lib/no
 const base='http://127.0.0.1:3000';const browser=await chromium.launch();const problems=[];
 const open=async(opts={viewport:{width:1280,height:800}})=>{const ctx=await browser.newContext(opts);const page=await ctx.newPage();page.on('console',m=>{if(m.type()==='error'&&!/status of (401|403|404)|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(m.text()))problems.push(m.text());});page.on('pageerror',e=>{if(!/ViewTransition/.test(e.message))problems.push(e.message);});return {ctx,page};};
 const signIn=async(page,email,password)=>{await page.goto(base+'/login');await page.fill('input[name=email]',email);await page.fill('input[name=password]',password);await Promise.all([page.waitForURL(base+'/'),page.click('button')]);};
-const steps=async page=>page.$$eval('.guide-step',x=>x.map(e=>({text:e.querySelector('strong').innerText.trim(),cls:e.className})));
+// The overview card is deliberately compact (next step only); the full list lives on /getting-started.
+const steps=async page=>{const r=await page.context().newPage();await r.goto(base+'/getting-started');const out=await r.$$eval('.guide-step',x=>x.map(e=>({text:e.querySelector('strong').innerText.trim(),cls:e.className})));await r.close();return out;};
 // ---- Administrator tour
 const {ctx:actx,page:ap}=await open();await signIn(ap,'admin@example.test','test-password-very-long');
 await ap.goto(base+'/getting-started');await ap.locator('form[action="/onboarding/restart"] button').click();await ap.waitForURL(base+'/getting-started');
@@ -50,7 +51,7 @@ await actx.close();
  await v.goto(base+'/shop/'+seller+'/register');await v.waitForTimeout(3500);await v.fill('input[name=name]','Guide Visitor');await v.fill('input[name=email]',email);await v.fill('input[name=password]',pw);await v.click('button.button');await v.waitForLoadState();
  await signIn(v,email,pw);assert.ok(await v.locator('.guide').isVisible(),'customers get a guide too');const cs=await steps(v);assert.match(cs[0].text,/Choose a plan/);
  await v.locator('.guide-step.current a:has-text("Show me")').click();await v.waitForURL(new RegExp('/shop/'+seller+'\\?guide=plan'));await v.waitForSelector('.coach');assert.match(await v.locator('.coach h3').innerText(),/Choose a plan/);
- await v.goto(base+'/');await v.locator('.guide-step',{hasText:'Check your access'}).locator('button:has-text("Mark done")').click();await v.waitForURL(base+'/');assert.ok((await steps(v)).find(s=>/Check your access/.test(s.text)).cls.includes('done'),'manual steps can be marked done');
+ await v.goto(base+'/getting-started');await v.locator('.guide-step',{hasText:'Check your access'}).locator('button:has-text("Mark done")').click();await v.waitForLoadState('load');await v.waitForTimeout(300);assert.ok((await steps(v)).find(s=>/Check your access/.test(s.text)).cls.includes('done'),'manual steps can be marked done');
  assert.equal((await v.goto(base+'/servers')).status(),403);await vctx.close();await ctx.close();}
 assert.deepEqual(problems,[],'console errors: '+problems.join('\n'));
 console.log('Guided onboarding verified in browser');await browser.close();
