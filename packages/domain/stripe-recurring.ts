@@ -27,3 +27,22 @@ export async function cancelStripeRecurring(key:string,account:string,subscripti
  const r=await fetcher('https://api.stripe.com/v1/subscriptions/'+subscription,{method:'POST',headers:{Authorization:'Bearer '+key,'Stripe-Account':account,'Stripe-Version':'2024-10-28.acacia','Idempotency-Key':'plixfen-cancel-'+subscription,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({cancel_at_period_end:'true'}),redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw Error('recurring_cancellation_failed');const data=await r.json();if(data.id!==subscription||data.livemode!==false||data.cancel_at_period_end!==true)throw Error('recurring_cancellation_failed');
 }
+// Restores a subscription previously set to cancel at period end (customer changed their mind).
+export async function restoreStripeRecurring(key:string,account:string,subscription:string,fetcher:typeof fetch=fetch){
+ if(!/^(sk|rk)_test_/.test(key)||!/^acct_[A-Za-z0-9]+$/.test(account)||!/^sub_[A-Za-z0-9]+$/.test(subscription))throw Error('recurring_restore_failed');
+ const r=await fetcher('https://api.stripe.com/v1/subscriptions/'+subscription,{method:'POST',headers:{Authorization:'Bearer '+key,'Stripe-Account':account,'Stripe-Version':'2024-10-28.acacia','Idempotency-Key':'plixfen-restore-'+subscription+'-'+Date.now().toString(36),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({cancel_at_period_end:'false'}),redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!r.ok)throw Error('recurring_restore_failed');const d=await r.json();
+ if(d.id!==subscription||d.livemode!==false||d.cancel_at_period_end!==false||!['active','trialing','past_due'].includes(d.status))throw Error('recurring_restore_failed');
+}
+// Secure hosted payment-method management. Card data never touches PlixFen: the customer is sent to
+// a Stripe-hosted Billing Portal session created for the customer who owns this subscription.
+export async function createStripePortalSession(key:string,account:string,subscription:string,returnUrl:string,fetcher:typeof fetch=fetch){
+ if(!/^(sk|rk)_test_/.test(key)||!/^acct_[A-Za-z0-9]+$/.test(account)||!/^sub_[A-Za-z0-9]+$/.test(subscription))throw Error('portal_unavailable');
+ const ret=new URL(returnUrl);if(ret.protocol!=='https:'||ret.username||ret.password)throw Error('portal_unavailable');
+ const headers={Authorization:'Bearer '+key,'Stripe-Account':account,'Stripe-Version':'2024-10-28.acacia'};
+ const s=await fetcher('https://api.stripe.com/v1/subscriptions/'+subscription,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});if(!s.ok)throw Error('portal_unavailable');
+ const sub=await s.json();if(sub.id!==subscription||sub.livemode!==false||!/^cus_[A-Za-z0-9]+$/.test(sub.customer??''))throw Error('portal_unavailable');
+ const p=await fetcher('https://api.stripe.com/v1/billing_portal/sessions',{method:'POST',headers:{...headers,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({customer:sub.customer,return_url:ret.toString()}),redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!p.ok)throw Error('portal_unavailable');const d=await p.json();const url=new URL(d.url??'');
+ if(d.customer!==sub.customer||url.origin!=='https://billing.stripe.com'||url.username||url.password)throw Error('portal_unavailable');return url.toString();
+}

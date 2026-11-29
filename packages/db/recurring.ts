@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
-import {parseRecurringEvent,cancelStripeRecurring} from '../domain/stripe-recurring.ts';
+import {parseRecurringEvent,cancelStripeRecurring,restoreStripeRecurring,createStripePortalSession} from '../domain/stripe-recurring.ts';
 import {cancelPayPalRecurring} from './paypal-recurring.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 export async function handleStripeRecurringEvent(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
@@ -59,4 +59,23 @@ export async function requestRecurringCancellation(s:Scope,id:string,key:string,
  const r=await pool.query(`SELECT r.*,m.external_account_id FROM recurring_contracts r JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(r.organisation_id,r.seller_id,r.customer_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(r.organisation_id,r.seller_id,r.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.id=$3 AND l.user_id=$4 AND r.status<>'ended' AND m.test_mode AND m.provider='stripe'`,[s.organisationId,s.sellerId,id,s.userId]);if(!r.rowCount)throw Error('recurring_not_found');const row=r.rows[0];
  await cancelStripeRecurring(key,row.external_account_id,row.external_subscription_id,fetcher);
  const c=await pool.connect();try{await c.query('BEGIN');await c.query('UPDATE recurring_contracts SET cancel_at_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,id]);if(row.subscription_id)await c.query('UPDATE commercial_subscriptions SET cancel_at_period_end=true WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,row.subscription_id]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+
+async function ownedContract(s:Scope,id:string){
+ const r=await pool.query(`SELECT r.*,m.external_account_id,m.provider AS payment_provider FROM recurring_contracts r JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.customer_id)=(r.organisation_id,r.seller_id,r.customer_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(r.organisation_id,r.seller_id,r.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.id=$3 AND l.user_id=$4 AND m.test_mode`,[s.organisationId,s.sellerId,id,s.userId]);
+ if(!r.rowCount)throw Error('recurring_not_found');return r.rows[0];
+}
+// Restore a subscription that was set to cancel at period end. PayPal subscriptions that were cancelled cannot be reactivated by the API; the customer starts a new subscription instead.
+export async function restoreRecurring(s:Scope,id:string,key:string,fetcher:typeof fetch=fetch){
+ const row=await ownedContract(s,id);if(row.payment_provider!=='stripe'||row.status==='ended'||!row.cancel_at_end)throw Error('recurring_not_restorable');
+ if(row.subscription_id){const sub=await pool.query('SELECT period_end FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,row.subscription_id]);if(!sub.rowCount||new Date(sub.rows[0].period_end).getTime()<=Date.now())throw Error('recurring_not_restorable');}
+ await restoreStripeRecurring(key,row.external_account_id,row.external_subscription_id,fetcher);
+ const c=await pool.connect();try{await c.query('BEGIN');await c.query('UPDATE recurring_contracts SET cancel_at_end=false WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND status<>\'ended\'',[s.organisationId,s.sellerId,id]);if(row.subscription_id)await c.query('UPDATE commercial_subscriptions SET cancel_at_period_end=false WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[s.organisationId,s.sellerId,row.subscription_id]);
+  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'recurring.restored',$4)",[s.organisationId,randomUUID(),s.userId,JSON.stringify({contractId:id})]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+// Hosted payment-method management URL for the customer's own contract.
+export async function paymentMethodUrl(s:Scope,id:string,key:string,publicOrigin:string,fetcher:typeof fetch=fetch){
+ const row=await ownedContract(s,id);if(row.status==='ended')throw Error('recurring_not_found');
+ if(row.payment_provider==='paypal')return 'https://www.sandbox.paypal.com/myaccount/autopay/';
+ return createStripePortalSession(key,row.external_account_id,row.external_subscription_id,publicOrigin+'/',fetcher);
 }
