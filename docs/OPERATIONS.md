@@ -1,0 +1,94 @@
+# PlixFen operations guide
+
+Everything here describes behaviour present in this repository. Items that need a real environment (offsite bucket, DNS, certificates) are operator tasks and are listed in `docs/RELEASE_GATES.md`.
+
+## 1. Installation
+
+```bash
+git clone https://github.com/Ricas13/PlixFen.git && cd PlixFen
+cp .env.example .env     # set POSTGRES_PASSWORD, BOOTSTRAP_EMAIL, BOOTSTRAP_PASSWORD (>= 16 chars)
+docker compose up --build -d
+docker compose logs -f app
+```
+
+For anything holding real data use the hardened overlay (non-owner tenant and system database roles with row-level security):
+
+```bash
+export PG_RUNTIME_PASSWORD=...   # >= 24 chars, distinct
+export PG_SYSTEM_PASSWORD=...    # >= 24 chars, distinct
+docker compose -f compose.yaml -f compose.secure.yaml up -d --build
+```
+
+Startup order is enforced by Compose: PostgreSQL healthy → migrator (hardened overlay) or app startup migration → app and worker. The app image has a health check (`/health`); `/ready` additionally requires a worker heartbeat in the last 3 minutes.
+
+## 2. HTTPS and reverse proxy
+
+PlixFen speaks plain HTTP on loopback by default. Terminate TLS in a reverse proxy that **preserves the original `Host` header** (the CSRF origin check compares `Origin` with `Host`) and set `COOKIE_SECURE=true` and `PUBLIC_ORIGIN=https://your.domain`. Example Caddyfile:
+
+```
+your.domain {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+nginx: `proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;`. Do not expose port 3000 publicly (`PLIXFEN_BIND` defaults to loopback). Webhook endpoints (`/webhooks/...`) must be reachable from Stripe/PayPal; everything else may be restricted. The login throttle keys on the socket address, so behind a proxy all clients share one bucket until a trusted-proxy setting is added; rate-limit at the proxy as well.
+
+## 3. Health, metrics and alerting
+
+- `/health` (liveness), `/ready` (worker heartbeat).
+- `/metrics` (Prometheus text) is **disabled unless `METRICS_TOKEN` (>= 24 chars) is set**; scrape with `Authorization: Bearer <token>`. It exposes only cross-tenant aggregates.
+- Logs are plain console lines from `docker compose logs`; ship them with your Docker logging driver. Secrets and customer data are not logged.
+
+Suggested Prometheus alerts:
+
+```yaml
+- alert: PlixFenWorkerStale
+  expr: absent(plixfen_worker_heartbeat_age_seconds) or plixfen_worker_heartbeat_age_seconds > 300
+  for: 5m
+- alert: PlixFenFailedJobs
+  expr: plixfen_provider_jobs{state="failed"} > 0
+  for: 15m
+- alert: PlixFenReconciliationFindings
+  expr: plixfen_reconciliation_open_findings > 0
+  for: 1h
+- alert: PlixFenReconciliationStale
+  expr: plixfen_reconciliation_last_success_age_seconds > 172800
+- alert: PlixFenRecurringPastDue
+  expr: plixfen_recurring_past_due > 10
+- alert: PlixFenNotificationsStuck
+  expr: plixfen_notification_outbox{state="needs_review"} > 0
+```
+
+Failed provider jobs and notification problems are also listed (with audited retry) on the Operations screen; payment differences on Reconciliation; refunded wholesale funding on Refund cases.
+
+## 4. Graceful shutdown
+
+The app stops accepting connections on `SIGTERM`/`SIGINT`, lets in-flight requests finish (20 s cap) and closes the pool. The worker finishes the current sweep before exiting. Use `docker compose stop` (default 10 s grace; raise `stop_grace_period` to 30 s for busy installs).
+
+## 5. Upgrade and rollback
+
+Migrations are forward-only, transactional and run under an advisory lock, so concurrent starts are safe. **Never delete the PostgreSQL volume to upgrade.**
+
+1. Take and verify a backup (section 6). Note the current git commit.
+2. `git fetch && git checkout <new tag/commit>`; `docker compose -f compose.yaml [-f compose.secure.yaml] up -d --build`.
+3. Check `docker compose logs migrator app worker`, `/ready`, `/metrics`, and the Reconciliation and Operations screens.
+
+Rollback: migrations are not reversible. To roll back after a migration ran, stop app and worker, restore the pre-upgrade backup into a fresh database with `scripts/restore-drill.sh`, point the stack at it and check out the previous commit. Rolling the code back without the database is only safe for releases that added no migrations (compare `packages/db/migrations`). Do not run a restored copy with an active worker against live payment/provider endpoints until it is reconciled.
+
+## 6. Backups, retention and restore
+
+`scripts/backup.sh`, `scripts/backup-encrypted.sh` and `scripts/backup-offsite.sh` produce checksummed (and optionally age-encrypted, rclone-uploaded) dumps; `scripts/restore-drill.sh` / `restore-encrypted-drill.sh` restore into a **new** database and refuse to overwrite the live one. CI exercises these with synthetic data. See the README for the systemd timer. Retention is configured at the remote (versioning/lifecycle rules); the scripts never delete remote archives. Run a restore drill after every schema-changing upgrade and at least monthly; alert on timer failure (`systemctl status plixfen-backup`).
+
+## 7. Key rotation
+
+- **Database roles**: change `PG_RUNTIME_PASSWORD` / `PG_SYSTEM_PASSWORD`, run the migrator (`docker compose -f compose.yaml -f compose.secure.yaml run --rm migrator`), restart app and worker.
+- **`METRICS_TOKEN`**: change the variable and restart the app; update the scraper.
+- **`AUTH_ENCRYPTION_KEY` / `MEDIA_ENCRYPTION_KEY`**: credentials are encrypted with AES-GCM bound to their tenant context. There is no automated re-encryption yet: rotating the key requires re-entering PayPal/notification/media credentials (and TOTP re-enrolment for MFA users) under the new key. Keep the previous key until every stored credential has been re-entered, and back keys up separately from database backups.
+- **Stripe/PayPal secrets**: rotate at the provider, update the environment, re-verify the merchant on the Payments screen.
+
+## 8. Incident basics
+
+- Payment provider unreachable: nothing is suspended or deleted; webhooks retry, the worker reconciles PayPal contracts every 15 minutes and processors every 12 hours.
+- Suspected webhook loss: open Reconciliation, run through findings; missing PayPal events are recovered by contract reconciliation.
+- Suspected credential leak: rotate per section 7, review the audit log (`audit_events`) for the affected tenant.

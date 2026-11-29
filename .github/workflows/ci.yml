@@ -19,6 +19,7 @@ jobs:
       POSTGRES_PASSWORD: ci-only-test-password
       BOOTSTRAP_EMAIL: admin@example.test
       BOOTSTRAP_PASSWORD: test-password-very-long
+      METRICS_TOKEN: ci-only-metrics-token-1234567890
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up --build -d --wait
@@ -27,6 +28,7 @@ jobs:
           curl --fail http://127.0.0.1:3000/health
           node tests/admin-smoke.mjs
           node tests/branding-web-smoke.mjs
+          node tests/metrics-web-smoke.mjs
           # Real-browser workflow (login CSRF/origin, CSP, iOS navigation, sheet, title collapse)
           mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright >/dev/null && npx playwright install --with-deps chromium >/dev/null)
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/ios.mjs
