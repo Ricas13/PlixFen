@@ -1,3 +1,4 @@
+import {auditUser} from './security-audit.ts';
 import {pool} from './connection.ts';
 import {token,digest,hashPassword,verifyPassword,validPassword} from '../domain/passwords.ts';
 import {encryptCredential,decryptCredential} from '../domain/media-discovery.ts';
@@ -32,11 +33,13 @@ export async function deliverPasswordResets(send:Sender=smtpSend){
 }
 async function invalidate(c:import('pg').PoolClient,id:string){await c.query('UPDATE password_reset_requests SET used_at=now(),token_box=NULL WHERE user_id=$1 AND used_at IS NULL',[id]);await c.query('DELETE FROM web_sessions WHERE user_id=$1',[id]);await c.query('DELETE FROM user_totp_setup WHERE user_id=$1',[id]);}
 export async function redeemPasswordReset(raw:string,password:string){
+ let resetUser='';
  if(!resetAvailable()||!(/^[a-f0-9]{64}$/.test(raw))||!validPassword(password))throw Error('invalid_reset');
  const c=await pool.connect();try{await c.query('BEGIN');const h=digest(raw);const initial=await c.query('SELECT user_id FROM password_reset_requests WHERE token_hash=$1',[h]);if(!initial.rowCount)throw Error('invalid_reset');const id=initial.rows[0].user_id;
  await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[id]);const r=await c.query('SELECT 1 FROM password_reset_requests WHERE user_id=$1 AND token_hash=$2 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[id,h]);if(!r.rowCount)throw Error('invalid_reset');
  await c.query('UPDATE users SET password_hash=$2 WHERE id=$1',[id,await hashPassword(password)]);await invalidate(c,id);await c.query('COMMIT');
- }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ resetUser=id;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ await auditUser(resetUser,'password.reset');
 }
 export async function changePassword(id:string,current:string,password:string,otp:string){
  if(!validPassword(password))throw Error('invalid_reset');const c=await pool.connect();try{await c.query('BEGIN');

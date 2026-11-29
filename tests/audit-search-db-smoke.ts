@@ -18,7 +18,7 @@ try{
  await assert.rejects(searchTenantAudit(A,sa,adminA,{action:"x' OR 1=1 --"}),/invalid_filter/);await assert.rejects(searchTenantAudit(A,sa,adminA,{actor:'nope'}),/invalid_filter/);await assert.rejects(searchTenantAudit(A,sa,adminA,{from:'garbage'}),/invalid_filter/);
  await assert.rejects(searchTenantAudit(A,sa,custA,{}),/forbidden/);await assert.rejects(searchTenantAudit(B,sb,adminA,{}),/forbidden/);
  // Operators see across tenants and can narrow to one.
- const all=await searchPlatformAudit(op,{});assert.ok(all.some(r=>r.organisation_id===A)&&all.some(r=>r.organisation_id===B));assert.ok((await searchPlatformAudit(op,{organisationId:B})).every(r=>r.organisation_id===B));
+ const all=await searchPlatformAudit(op,{from:'2026-01-01T00:00:00Z',to:'2026-01-05T00:00:00Z'});assert.ok(all.some(r=>r.organisation_id===A)&&all.some(r=>r.organisation_id===B));assert.ok((await searchPlatformAudit(op,{organisationId:B})).every(r=>r.organisation_id===B));
  await assert.rejects(searchPlatformAudit(adminA,{}),/forbidden/);
  console.log('Audit search scoping, filtering, injection resistance and authorisation verified');
 }finally{await pool.end();}

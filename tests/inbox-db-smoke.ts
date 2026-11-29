@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
+import {auditUser} from '../packages/db/security-audit.ts';
 import {queueLifecycleNotices,deliverCustomerEmails,inboxFor,unreadCount,markInboxRead,setEmailPreference,saveNotificationSettings} from '../packages/db/inbox.ts';
 await migrate();
 const R=()=>randomUUID(),org=R(),adminSeller=R(),reseller=R(),admin=R(),resUser=R(),u1=R(),u2=R(),c1=R(),c2=R(),merchant=R(),server=R(),plan=R(),version=R();
@@ -36,6 +37,10 @@ try{
  await q("INSERT INTO inbox_notifications(organisation_id,seller_id,id,audience,customer_id,kind,message,event_key,email_state) VALUES($1,$2,$3,'customer',$4,'expiring','m','k1','queued')",[org,adminSeller,R(),c1]);
  await drain(async()=>{throw Error('smtp down');});assert.equal(await count("SELECT count(*) FROM inbox_notifications WHERE organisation_id=$1 AND email_state='needs_review'",[org]),1);
  await deliverCustomerEmails(async()=>{sent.push('resent');});assert.ok(!sent.includes('resent'),'ambiguous delivery is not resent');
+ // Security events: failed sign-ins (>=5/hour) and MFA removal notify the workspace administrators without naming anyone.
+ for(let i=0;i<5;i++)await auditUser(u1,'auth.login_failed');await auditUser(u1,'mfa.disabled');await assert.rejects(auditUser(u1,'bad action!'),/invalid_audit_action/);
+ assert.equal(await count("SELECT count(*) FROM audit_events WHERE organisation_id=$1 AND actor_id=$2 AND action='auth.login_failed'",[org,u1]),5);assert.equal(await count("SELECT count(*) FROM audit_events WHERE actor_id=$1 AND organisation_id<>$2",[u1,org]),0);
+ await queueLifecycleNotices(true);const sec=(await inboxFor(A)).rows.filter(r=>r.kind==='security');assert.equal(sec.length,2);assert.ok(sec.every(r=>!/@|example|Secret/.test(r.message)));await queueLifecycleNotices(true);assert.equal((await inboxFor(A)).rows.filter(r=>r.kind==='security').length,2,'idempotent');
  // Read state is per audience.
  assert.ok(await unreadCount(U1)>0);await markInboxRead(U1);assert.equal(await unreadCount(U1),0);assert.ok(await unreadCount(U2)>0,'other customers unaffected');
  console.log('Notification lifecycle, de-duplication, audience isolation and email outbox verified');
