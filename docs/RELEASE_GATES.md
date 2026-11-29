@@ -70,6 +70,19 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Streaming age-encrypted backup/restore, rclone immutable upload and remote checksum verification, optional systemd timer and local-remote CI drill
 - [x] Read-only Seerr sandbox instance configuration, verified Jellyfin user observations, encrypted credentials and scoped customer request links
 - [ ] Full notification lifecycle, Seerr provisioning and entitlement enforcement, tax invoices and real platform payment collection, remote retention configuration and production monitoring/visual acceptance
+- [x] Public storefront grouped by provider (empty providers hidden) with billing method, duration, streams, libraries and locations; seller-configurable name, https logo and contrast-checked accent colour (browser-verified at desktop/mobile, light/dark; screenshots via `tests/visual/shots.mjs`)
 - [ ] Live end-to-end and legal/commercial certification
 
 No checkbox represents live integration certification. Tests are required for each implementation increment.
+
+## External production activation gates (cannot be closed by code)
+
+- Real Stripe and PayPal sandbox and live merchant account verification and approval
+- Real Jellyfin, Plex, Emby and Silo servers: live testing and capability certification (Jellyfin has no hard concurrent-stream admission limit; Plex per-user stream/quality limits are not claimed)
+- Independent penetration test and security review (including seller-level isolation inside an organisation)
+- Commercial licensing and content rights; tax configuration and legal approval for invoicing
+- Actual offsite backup destination, retention policy and restore verification on production infrastructure
+
+## Known unimplemented scope at this revision
+
+Recurring PayPal billing, live-mode payments, reseller recurring retail funding, multi-rate credit upgrades and zero-charge/unused-value plan changes, wholesale refund reconciliation policy workflow, Plex/Emby production provisioning adapters, Seerr provisioning (read-only today), public customer registration, tax invoices and real platform fee collection, full notification lifecycle, Prometheus metrics and alerting, post-cutover migration recovery. These remain unchecked above and are not production-ready.
