@@ -97,3 +97,5 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:8px;vertical-align:middle}
 .hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;overflow:hidden}
 .shop-actions{display:flex;gap:10px;align-items:center}.shop-actions form{margin:0}
+.invoice{max-width:640px}.invoice .item{padding:12px 0}.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.actions form{display:flex;gap:8px;align-items:flex-end;margin:0}
+.badge[hidden]{display:none}.editor .chip{justify-self:start}

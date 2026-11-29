@@ -7,6 +7,8 @@ type Scope={organisationId:string;sellerId:string};
 export async function catalogue(c:PoolClient,scope:Scope){
  const args=[scope.organisationId,scope.sellerId];
  const seller=await c.query('SELECT kind FROM sellers WHERE organisation_id=$1 AND id=$2',args);if(!seller.rowCount)return {plans:[],servers:[],grants:[],reseller:false,active:false};
+ // A tenant suspended for platform nonpayment stops selling; existing customers keep their paid access.
+ if((await c.query('SELECT 1 FROM organisations WHERE id=$1 AND billing_suspended_at IS NOT NULL',[scope.organisationId])).rowCount)return {plans:[],servers:[],grants:[],reseller:false,active:false};
  const reseller=seller.rows[0].kind==='reseller';
  const agreement=await c.query("SELECT mode FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 AND status='active' AND manual_suspended_at IS NULL AND (mode='credits' OR paid_through>now())",args);
  const rows=(await c.query(`SELECT v.*,ARRAY(SELECT server_id FROM plan_servers ps WHERE (ps.organisation_id,ps.seller_id,ps.version_id)=(v.organisation_id,v.seller_id,v.id)) AS server_ids,ARRAY(SELECT group_id FROM plan_libraries pl WHERE (pl.organisation_id,pl.seller_id,pl.version_id)=(v.organisation_id,v.seller_id,v.id)) AS library_groups FROM plan_versions v JOIN plans p ON (p.organisation_id,p.seller_id,p.id)=(v.organisation_id,v.seller_id,v.plan_id) WHERE v.organisation_id=$1 AND v.seller_id=$2 AND NOT p.archived AND NOT EXISTS (SELECT 1 FROM plan_versions later WHERE later.organisation_id=v.organisation_id AND later.seller_id=v.seller_id AND later.plan_id=v.plan_id AND later.version>v.version AND later.published_at IS NOT NULL)`,args)).rows;
