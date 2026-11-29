@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
-import {registerCustomer,joinStorefront,setRegistration,membershipsOf,switchMembership,checkFormToken,issueFormToken} from '../packages/db/identity.ts';
+import {issueEmailVerification,verifyEmail,isEmailVerified,registerCustomer,joinStorefront,setRegistration,membershipsOf,switchMembership,checkFormToken,issueFormToken} from '../packages/db/identity.ts';
 import {issueInvite,redeemInvite} from '../packages/db/invitations.ts';
 import {hashPassword} from '../packages/domain/passwords.ts';
+import {prepareTestCheckout} from '../packages/db/payments.ts';
 await migrate();
 const R=()=>randomUUID(),orgA=R(),orgB=R(),sa=R(),sb=R(),admA=R(),admB=R(),q=(s:string,a:unknown[]=[])=>pool.query(s,a);
 const email=(n:string)=>n+'-'+orgA.slice(0,8)+'@example.test',pw='a-very-long-password-1234';
@@ -34,6 +35,13 @@ try{
  const cid=R();await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[orgB,sb,cid,email('bo'),'Bo B']);
  const inv=await issueInvite({organisationId:orgB,sellerId:sb,userId:admB} as any,'customer',cid,email('bo'));
  {await assert.rejects(redeemInvite(inv,'wrong-password-wrong-password'),/invalid_invite/);await redeemInvite(inv,pw);assert.equal((await membershipsOf((await q('SELECT id FROM users WHERE email=$1',[email('bo')])).rows[0].id)).length,2);}
+ // Email verification: registered users start unverified, cannot buy when required, and verify with a single-use token.
+ assert.equal(await isEmailVerified(al),false);
+ process.env.REQUIRE_EMAIL_VERIFICATION='true';await assert.rejects(prepareTestCheckout({organisationId:orgA,sellerId:sa,userId:al},R(),R(),'stripe'),/email_unverified/);delete process.env.REQUIRE_EMAIL_VERIFICATION;
+ const ver=await issueEmailVerification(email('al'));assert.ok(ver&&/^[a-f0-9]{64}$/.test(ver.raw));assert.equal(await issueEmailVerification(email('al')),null,'resend is rate limited');assert.equal(await issueEmailVerification('nobody@example.test'),null);
+ await assert.rejects(verifyEmail('b'.repeat(64)),/invalid_verification/);await assert.rejects(verifyEmail('short'),/invalid_verification/);await verifyEmail(ver.raw);assert.equal(await isEmailVerified(al),true);await assert.rejects(verifyEmail(ver.raw),/invalid_verification/,'single use');assert.equal(await issueEmailVerification(email('al')),null,'verified accounts need no email');
+ 
+ {const fresh=email('fresh'),cid2=R();await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[orgB,sb,cid2,fresh,'Fresh']);const inv2=await issueInvite({organisationId:orgB,sellerId:sb,userId:admB} as any,'customer',cid2,fresh);await redeemInvite(inv2,pw);assert.equal(await isEmailVerified((await q('SELECT id FROM users WHERE email=$1',[fresh])).rows[0].id),true,'invited identities are verified by the invitation link');}
  // Form tokens: too fast, forged and expired submissions are rejected.
  const t=issueFormToken(Date.now());assert.equal(checkFormToken(t),false,'instant submit');assert.equal(checkFormToken(t,Date.now()+5000),true);assert.equal(checkFormToken(t,Date.now()+2*3600000),false);assert.equal(checkFormToken(t.replace(/.$/,c=>c==='0'?'1':'0'),Date.now()+5000),false);assert.equal(checkFormToken('garbage'),false);
  console.log('Registration, abuse limits, universal identity, joining and switching verified');

@@ -13,6 +13,7 @@ import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 export async function prepareTestCheckout(s:Scope,version:string,server:string,method:'stripe'|'paypal'='stripe',promotionCode=''){
  if(!['stripe','paypal'].includes(method))throw Error('checkout_ineligible');
+ if(process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&!(await pool.query('SELECT 1 FROM users WHERE id=$1 AND email_verified_at IS NOT NULL',[s.userId])).rowCount)throw Error('email_unverified');
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const membership=await c.query("SELECT l.customer_id FROM customer_user_links l JOIN memberships m USING(organisation_id,seller_id,user_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND m.role='customer'",[s.organisationId,s.sellerId,s.userId]);if(!membership.rowCount)throw Error('not_found');
  const data=await catalogue(c,s);

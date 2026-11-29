@@ -1,6 +1,6 @@
 import {randomUUID,createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 import {pool,withSystem} from './connection.ts';
-import {hashPassword,verifyPassword,validPassword} from '../domain/passwords.ts';
+import {hashPassword,verifyPassword,validPassword,token,digest} from '../domain/passwords.ts';
 // One universal identity (users row) can hold memberships in many storefronts.
 const secret=randomBytes(32);
 export function issueFormToken(now=Date.now()){const t=String(now);return t+'.'+createHmac('sha256',secret).update(t).digest('hex');}
@@ -34,6 +34,22 @@ export async function registerCustomer(sellerId:string,input:{name:string;email:
   await c.query('COMMIT');return 'created' as const;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});
 }
+// Email verification: single-use, hashed, 24h tokens. Resends are limited to one per minute per account.
+export async function issueEmailVerification(email:string):Promise<{raw:string;email:string}|null>{
+ return withSystem(async()=>{
+  const u=await pool.query('SELECT id,email,email_verified_at FROM users WHERE email=$1',[email.trim().toLowerCase()]);if(!u.rowCount||u.rows[0].email_verified_at)return null;
+  const recent=await pool.query("SELECT 1 FROM email_verifications WHERE user_id=$1 AND created_at>now()-interval '1 minute'",[u.rows[0].id]);if(recent.rowCount)return null;
+  const raw=token();await pool.query("INSERT INTO email_verifications(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '24 hours')",[digest(raw),u.rows[0].id]);return {raw,email:u.rows[0].email as string};
+ });
+}
+export async function verifyEmail(raw:string){
+ if(!/^[a-f0-9]{64}$/.test(raw))throw Error('invalid_verification');
+ return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
+  const r=await c.query('SELECT user_id FROM email_verifications WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw Error('invalid_verification');
+  await c.query('UPDATE email_verifications SET used_at=now() WHERE token_hash=$1',[digest(raw)]);await c.query('UPDATE users SET email_verified_at=coalesce(email_verified_at,now()) WHERE id=$1',[r.rows[0].user_id]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});
+}
+export async function isEmailVerified(userId:string){return (await pool.query('SELECT email_verified_at FROM users WHERE id=$1',[userId])).rows[0]?.email_verified_at!=null;}
+export const verificationRequired=()=>process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&Boolean(process.env.SMTP_HOST&&process.env.SMTP_FROM);
 export async function joinStorefront(userId:string,sellerId:string){
  return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
   const u=await c.query('SELECT email FROM users WHERE id=$1',[userId]);if(!u.rowCount)throw Error('forbidden');

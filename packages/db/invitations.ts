@@ -23,7 +23,7 @@ export async function redeemInvite(raw:string,password:string){
  const c=await pool.connect();try{await c.query('BEGIN');
  const r=await c.query('SELECT * FROM account_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw new Error('invalid_invite');
  const i=r.rows[0],uid=randomUUID();const h=await hashPassword(password);
- let userId=uid;const created=await c.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id',[uid,i.email,h]);
+ let userId=uid;const created=await c.query('INSERT INTO users(id,email,password_hash,email_verified_at) VALUES($1,$2,$3,now()) ON CONFLICT(email) DO NOTHING RETURNING id',[uid,i.email,h]);
  if(!created.rowCount){
   // Universal identity: an existing account joins another storefront only by proving ownership with its current password.
   const existing=await c.query('SELECT id,password_hash FROM users WHERE email=$1 FOR UPDATE',[i.email]);

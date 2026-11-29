@@ -81,6 +81,8 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Stripe hosted Billing Portal for payment-method management, subscription restoration; PayPal autopay link
 - [x] Operations: token-protected Prometheus `/metrics`, graceful shutdown, `docs/OPERATIONS.md` (HTTPS, upgrade/rollback, key rotation, alerts)
 - [x] Audit-log search (tenant-scoped for administrators, cross-tenant for platform operators) with action/actor/date/security filters, validated inputs and cursor paging
+- [x] Email verification for self-registered customers (hashed single-use 24h tokens, resend limit, purchases blocked until verified when `REQUIRE_EMAIL_VERIFICATION=true` and SMTP is configured; invited identities are verified by their link) and trusted-proxy aware throttling (`TRUSTED_PROXY_HOPS`)
+- [x] Wholesale membership repricing worker job and corrected receipt amounts
 - [x] Explicit provider capability matrix (Jellyfin watchdog is not a hard limit; Emby has no automated secure creation; Plex has no per-user stream limits)
 - [x] HTTP-level cross-tenant/role/CSRF/session attack tests, run against the RLS-enforced stack in CI
 - [ ] Live end-to-end and legal/commercial certification
@@ -104,6 +106,6 @@ These are **not done**; do not rely on them. Reasons are stated honestly: either
 - Seerr: account import/provisioning, permission and request-quota management, suspension/restoration (still read-only linkage; the per-user permission and quota API shapes were not verifiable offline).
 - Migration: post-cutover recovery/reverse migration, live and cross-provider migration, recurring-subscription migration.
 - Security: seller-level (reseller/customer) RLS inside an organisation, automated encryption-key rotation, independent penetration test.
-- Customer self-service: email verification at registration, media-account credential self-reset beyond sandbox, Seerr portal beyond links.
+- Customer self-service: media-account credential self-reset beyond sandbox, Seerr portal beyond links.
 - Platform: tenant metering beyond daily active-customer snapshots, security-event and backup-failure notifications.
 - Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.

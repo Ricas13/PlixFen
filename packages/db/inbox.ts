@@ -27,6 +27,7 @@ export async function queueLifecycleNotices(smtpConfigured=Boolean(process.env.S
  await pool.query(`INSERT INTO notification_outbox(organisation_id,seller_id,id,channel_id,channel_revision,event_key,message) SELECT c.organisation_id,c.seller_id,gen_random_uuid(),c.id,c.revision,'inbox:'||i.id,'PlixFen: '||i.message FROM inbox_notifications i JOIN notification_channels c ON (c.organisation_id,c.seller_id)=(i.organisation_id,i.seller_id) WHERE i.audience='staff' AND c.enabled AND i.created_at>=c.configured_at AND i.kind NOT IN ('migration') ON CONFLICT DO NOTHING`);
 }
 type Send=(to:string,subject:string,text:string)=>Promise<void>;
+export async function sendPlainEmail(to:string,subject:string,text:string){return smtpSend(to,subject,text);}
 async function smtpSend(to:string,subject:string,text:string){
  const {default:nodemailer}=await import('nodemailer');const port=Number(process.env.SMTP_PORT??587);
  if(![465,587].includes(port)||!process.env.SMTP_HOST||!process.env.SMTP_USER||!process.env.SMTP_PASSWORD||!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(to))throw Error('smtp_not_configured');
