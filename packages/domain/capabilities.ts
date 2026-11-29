@@ -20,14 +20,14 @@ export const providerCapabilities:ProviderCapabilities[]=[
   c('migration','Same-provider migration','enforced','Staged, journalled cutover with verified source suspension and pre-cutover rollback (sandbox).'),
  ]},
  {provider:'emby',name:'Emby',capabilities:[
-  c('account_create','Automated account creation','not_available','No secure automated creation flow is implemented: PlixFen will not create unrestricted or passwordless accounts. Only attaching a pre-staged, disabled, password-protected account is supported.'),
+  c('account_create','Automated account creation','not_available','Emby documents POST /Users/New (create by name) but states no atomic way to create the account disabled and password-protected, so PlixFen will not create it: a window with an enabled, passwordless account is unacceptable. Only attaching a pre-staged, disabled, password-protected account is supported.'),
   c('attach_staged','Attach pre-staged account','manual','An administrator stages a disabled, password-protected user in Emby; PlixFen verifies it and applies the restrictive policy.'),
   c('libraries','Library permissions','best_effort','Policy write with readback on attached accounts.'),
   c('stream_limit','Concurrent stream limit','not_implemented','Not advertised for Emby.'),
  ]},
  {provider:'plex',name:'Plex',capabilities:[
   c('discovery','Server and library discovery','best_effort','Read-only discovery (mock-tested).'),
-  c('invite','Account invitation and library sharing','not_implemented','Plex requires the customer to accept an invitation; the durable invitation workflow and sharing adapter are not implemented.'),
+  c('invite','Account invitation and library sharing','not_implemented','Plex requires the customer to accept an invitation, but Plex\'s official developer documentation (PMS API) documents no invitation or library-sharing endpoints. Undocumented plex.tv endpoints are deliberately not used, so no invitation workflow or sharing adapter exists.'),
   c('stream_limit','Per-user stream or quality limits','not_available','Plex offers server-wide settings only; per-customer stream or quality restrictions are not claimed.'),
   c('suspend','Suspension and access management','not_implemented','No Plex share removal or suspension adapter exists yet, so Plex access cannot be suspended or reconciled by PlixFen.'),
  ]},
