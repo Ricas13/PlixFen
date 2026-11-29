@@ -80,6 +80,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Platform invoicing: configurable tax (no hardcoded rates/VAT), mandatory verification gate (optional second verifier) before invoices can be issued, immutable numbered invoices (DB trigger), dunning, configurable tenant suspension policy that stops new sales but never deletes customers, finance reports
 - [x] Stripe hosted Billing Portal for payment-method management, subscription restoration; PayPal autopay link
 - [x] Operations: token-protected Prometheus `/metrics`, graceful shutdown, `docs/OPERATIONS.md` (HTTPS, upgrade/rollback, key rotation, alerts)
+- [x] Audit-log search (tenant-scoped for administrators, cross-tenant for platform operators) with action/actor/date/security filters, validated inputs and cursor paging
 - [x] Explicit provider capability matrix (Jellyfin watchdog is not a hard limit; Emby has no automated secure creation; Plex has no per-user stream limits)
 - [x] HTTP-level cross-tenant/role/CSRF/session attack tests, run against the RLS-enforced stack in CI
 - [ ] Live end-to-end and legal/commercial certification
@@ -104,5 +105,5 @@ These are **not done**; do not rely on them. Reasons are stated honestly: either
 - Migration: post-cutover recovery/reverse migration, live and cross-provider migration, recurring-subscription migration.
 - Security: seller-level (reseller/customer) RLS inside an organisation, automated encryption-key rotation, trusted-proxy client-address handling for throttles, independent penetration test.
 - Customer self-service: email verification at registration, media-account credential self-reset beyond sandbox, Seerr portal beyond links.
-- Platform: tenant metering beyond daily active-customer snapshots, security-event and backup-failure notifications, audit-log search UI.
+- Platform: tenant metering beyond daily active-customer snapshots, security-event and backup-failure notifications.
 - Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.

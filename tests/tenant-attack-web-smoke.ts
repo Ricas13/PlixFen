@@ -21,12 +21,15 @@ try{
  assert.equal(await status(call('GET','/billing/invoice/'+R(),adminA)),404);
  assert.equal(await status(call('POST','/reconciliation/ack',adminA,{finding:R()})),303,'unknown finding is a no-op redirect');
  // Customer and reseller cannot reach administrator functions.
- for(const p of ['/refund-cases','/reconciliation','/servers','/payments','/platform/finance','/platform','/trials','/resellers'])assert.equal(await status(call('GET',p,custA)),403,'customer GET '+p);
+ for(const p of ['/audit','/platform/audit','/refund-cases','/reconciliation','/servers','/payments','/platform/finance','/platform','/trials','/resellers'])assert.equal(await status(call('GET',p,custA)),403,'customer GET '+p);
  for(const [p,f] of [['/refund-cases/policy',{credits:'manual',membership:'manual'}],['/refund-cases/resolve',{case:caseB,resolution:'write_off'}],['/storefront/branding',{name:'x',accent:'#0a7d3b',logo:''}],['/storefront/registration',{enabled:'yes',cap:'5'}],['/platform/finance/tax',{legal:'x'}],['/platform/finance/suspend',{tenant:B,suspend:'yes'}]] as const)assert.equal(await status(call('POST',p,custA,f as any)),403,'customer POST '+p);
  for(const [p,f] of [['/refund-cases/policy',{credits:'manual',membership:'manual'}],['/refund-cases/resolve',{case:caseB,resolution:'write_off'}],['/platform/finance/suspend',{tenant:B,suspend:'yes'}],['/resellers/funding-offer',{target:rsA,kind:'credits',amount:'1',price:'1',currency:'GBP'}]] as const)assert.equal(await status(call('POST',p,resA,f as any)),403,'reseller POST '+p);
  assert.equal((await q('SELECT billing_suspended_at FROM organisations WHERE id=$1',[B])).rows[0].billing_suspended_at,null,'no cross-tenant suspension');
  // Platform operator pages require operator status even for administrators.
- assert.equal(await status(call('GET','/platform/finance',adminA)),403);assert.equal(await status(call('POST','/platform/finance/issue',adminA,{statement:R()})),403);
+ assert.equal(await status(call('GET','/platform/finance',adminA)),403);assert.equal(await status(call('GET','/platform/audit',adminA)),403);
+ // Audit search never shows another tenant's entries, even when asked to.
+ await q("INSERT INTO audit_events(organisation_id,id,action,metadata) VALUES($1,$2,'probe.b_only','{\"marker\":\"B-AUDIT-SECRET\"}')",[B,R()]);const auditText=await (await call('GET','/audit?action=probe',adminA)).text();assert.ok(!auditText.includes('B-AUDIT-SECRET'));assert.equal(await status(call('GET','/audit?actor=not-a-uuid',adminA)),400);
+assert.equal(await status(call('POST','/platform/finance/issue',adminA,{statement:R()})),403);
  // Tenant identity switching only between own memberships.
  assert.equal(await status(call('POST','/switch',custA,{org:B,seller:sb})),403);
  assert.equal((await q('SELECT organisation_id FROM web_sessions WHERE user_id=$1',[custA.u])).rows[0].organisation_id,A);
