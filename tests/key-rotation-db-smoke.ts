@@ -32,4 +32,9 @@ try{
  // Re-running is idempotent: rows already under the new key are skipped, not failed.
  const again=await rotateKeys({media:{old:oM,next:nM},auth:{old:oA,next:nA},apply:true});assert.equal(mine(again,'media_servers').rotated,0);assert.ok(mine(again,'media_servers').alreadyNew>=1);
  console.log('Key rotation: dry run, all-or-nothing abort, context-bound re-encryption and idempotency verified');
-}finally{await pool.end();await admin.query('DROP DATABASE IF EXISTS '+scratch+' WITH (FORCE)');await admin.end();}
+}finally{
+ // pool.end() can resolve before the server has seen the last client leave; dropping the database with FORCE in that
+ // window terminates it and node-postgres surfaces 57P01 as an unhandled error. Wait for the close and ignore only that code.
+ process.on('uncaughtException',(e:any)=>{if(e?.code!=='57P01')throw e;});
+ await pool.end();await new Promise(r=>setTimeout(r,500));
+ await admin.query('DROP DATABASE IF EXISTS '+scratch+' WITH (FORCE)');await admin.end();}
