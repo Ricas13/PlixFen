@@ -71,6 +71,17 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Read-only Seerr sandbox instance configuration, verified Jellyfin user observations, encrypted credentials and scoped customer request links
 - [ ] Full notification lifecycle, Seerr provisioning and entitlement enforcement, tax invoices and real platform payment collection, remote retention configuration and production monitoring/visual acceptance
 - [x] Public storefront grouped by provider (empty providers hidden) with billing method, duration, streams, libraries and locations; seller-configurable name, https logo and contrast-checked accent colour (browser-verified at desktop/mobile, light/dark; screenshots via `tests/visual/shots.mjs`)
+- [x] iOS-style interface layer: SF-style icons, translucent materials, floating mobile tab bar with bottom sheet, cross-page view transitions, spring press feedback, staggered entrances, iOS switches/segmented controls, large-title collapse, reduced-motion support; real-browser (Chromium) workflow test in CI
+- [x] PayPal recurring subscriptions: seller-specific product/plan creation with readback, subscription approval, settlement only from authenticated subscription/transaction readback (webhooks only trigger reconciliation), failed-payment and suspension handling, cancellation, abandoned-approval expiry, worker reconciliation (PostgreSQL + mock Billing API; **API shapes not verified against live PayPal documentation or sandbox**)
+- [x] Wholesale refund reconciliation: policy (manual / auto-reclaim unspent / auto-shorten unused days), proportional entitlement, never creates credits or touches customer contracts, explicit resolutions (reclaim, write off, recovered externally, suspend reseller), admin screen
+- [x] Financial reconciliation: Stripe PaymentIntent listing and PayPal capture readback versus internal settlements (missing/duplicate/amount/refund/status differences), findings workflow, worker job
+- [x] Notification lifecycle: durable in-app inbox, expiry/trial/payment/low-credit/suspension/provisioning/migration/reconciliation events de-duplicated by event key, customer email outbox with opt-out and no resend on ambiguity, generic forwarding to Discord/Telegram, tenant thresholds
+- [x] Public registration (opt-in per storefront) with hidden-field trap, signed minimum-fill-time token, per-address and daily caps, neutral responses; universal identity across storefronts with join, switch and invite-existing-identity (password-proved); login throttle counts failures
+- [x] Platform invoicing: configurable tax (no hardcoded rates/VAT), mandatory verification gate (optional second verifier) before invoices can be issued, immutable numbered invoices (DB trigger), dunning, configurable tenant suspension policy that stops new sales but never deletes customers, finance reports
+- [x] Stripe hosted Billing Portal for payment-method management, subscription restoration; PayPal autopay link
+- [x] Operations: token-protected Prometheus `/metrics`, graceful shutdown, `docs/OPERATIONS.md` (HTTPS, upgrade/rollback, key rotation, alerts)
+- [x] Explicit provider capability matrix (Jellyfin watchdog is not a hard limit; Emby has no automated secure creation; Plex has no per-user stream limits)
+- [x] HTTP-level cross-tenant/role/CSRF/session attack tests, run against the RLS-enforced stack in CI
 - [ ] Live end-to-end and legal/commercial certification
 
 No checkbox represents live integration certification. Tests are required for each implementation increment.
@@ -85,4 +96,13 @@ No checkbox represents live integration certification. Tests are required for ea
 
 ## Known unimplemented scope at this revision
 
-Recurring PayPal billing, live-mode payments, reseller recurring retail funding, multi-rate credit upgrades and zero-charge/unused-value plan changes, wholesale refund reconciliation policy workflow, Plex/Emby production provisioning adapters, Seerr provisioning (read-only today), public customer registration, tax invoices and real platform fee collection, full notification lifecycle, Prometheus metrics and alerting, post-cutover migration recovery. These remain unchecked above and are not production-ready.
+These are **not done**; do not rely on them. Reasons are stated honestly: either they need live provider access/documentation that is not available in the build environment, or they were not reached.
+
+- Payments: PayPal scheduled plan changes (revise call is contract-modelled only, no flow), recurring-plan upgrades/downgrades for Stripe and PayPal, Stripe zero-charge / unused-value plan changes and multi-rate credit-reseller upgrades, automatic wholesale membership repricing at renewal, reseller recurring retail funding, live-mode payments, platform fee card collection (invoices are recorded and paid by bank transfer or similar), tax-compliant PDF invoices.
+- Providers: Plex invitation/sharing adapter, Plex suspension, Emby automated account creation (deliberately unsupported; staged-account attach only), live certification of all adapters.
+- Seerr: account import/provisioning, permission and request-quota management, suspension/restoration (still read-only linkage; the per-user permission and quota API shapes were not verifiable offline).
+- Migration: post-cutover recovery/reverse migration, live and cross-provider migration, recurring-subscription migration.
+- Security: seller-level (reseller/customer) RLS inside an organisation, automated encryption-key rotation, trusted-proxy client-address handling for throttles, independent penetration test.
+- Customer self-service: email verification at registration, media-account credential self-reset beyond sandbox, Seerr portal beyond links.
+- Platform: tenant metering beyond daily active-customer snapshots, security-event and backup-failure notifications, audit-log search UI.
+- Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.
