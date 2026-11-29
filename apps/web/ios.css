@@ -214,3 +214,5 @@ table{background:transparent}th,td{border-color:var(--glass-line)!important}
 @media(max-width:760px){.stream{grid-template-columns:1fr}.msg-form{grid-template-columns:1fr}.confirm-pop{left:0;right:auto}}
 
 .filters input:not([type=checkbox]){padding:11px 14px;border-radius:var(--r-md);font:inherit;color:var(--text)}.filters select{padding:11px 14px;font:inherit;color:var(--text)}.check.inline{display:flex;gap:8px;align-items:center;white-space:nowrap}
+
+.quota{display:grid;gap:4px;margin:12px 0}.quota strong{font-size:17px}

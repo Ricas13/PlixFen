@@ -18,6 +18,20 @@ export async function observeSeerr(c:Config,externalId:string,expectedName:strin
  return {state:'linked' as const,id:Number(u.id),permissions:Number(u.permissions)};
 }
 
+// Request quota for one user: GET /api/v1/user/{userId}/quota (official spec: movie/tv objects with days, limit, used,
+// remaining, restricted). Values are validated and clamped; the response is never passed through.
+export type QuotaPart={days:number;limit:number;used:number;remaining:number;restricted:boolean};
+export type SeerrQuota={movie:QuotaPart;tv:QuotaPart};
+const num=(x:unknown)=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1e6?Math.floor(x):0;
+export function parseQuota(raw:unknown):SeerrQuota{
+ const part=(x:unknown):QuotaPart=>{if(!x||typeof x!=='object')throw Error('seerr_unavailable');const o=x as Record<string,unknown>;return {days:num(o.days),limit:num(o.limit),used:num(o.used),remaining:num(o.remaining),restricted:o.restricted===true};};
+ if(!raw||typeof raw!=='object')throw Error('seerr_unavailable');const r=raw as Record<string,unknown>;return {movie:part(r.movie),tv:part(r.tv)};
+}
+export async function readSeerrQuota(c:Config,seerrUserId:number,fetcher:typeof fetch=fetch){
+ if(!Number.isSafeInteger(seerrUserId)||seerrUserId<=1)throw Error('invalid_seerr_identity');
+ const body=await get(c,'/api/v1/user/'+seerrUserId+'/quota',fetcher);if(!body)throw Error('seerr_unavailable');return parseQuota(body);
+}
+
 // ---- Entitlement enforcement (Seerr/Jellyseerr API v1; endpoints and the Permission enum checked against the official
 // OpenAPI spec and server/lib/permissions.ts; not live-tested) ----
 // Only two permission values are ever written: 0 (no access, e.g. subscription ended) and REQUEST (32). Administrative

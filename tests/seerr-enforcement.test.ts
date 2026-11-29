@@ -42,3 +42,11 @@ test('import verifies the returned identity',async()=>{
  await assert.rejects(importJellyfinUser(cfg,id,async()=>Response.json([{id:9,jellyfinUserId:'b'.repeat(32)}],{status:201})),/seerr_import_unverified/);
  await assert.rejects(importJellyfinUser(cfg,id,async()=>Response.json([],{status:201})),/seerr_import_unverified/);
 });
+test('quota is read from the documented endpoint and validated',async()=>{
+ const {readSeerrQuota,parseQuota}=await import('../packages/domain/seerr.ts');
+ let url='';const f=(async(u:string)=>{url=String(u);return new Response(JSON.stringify({movie:{days:7,limit:10,used:6,remaining:4,restricted:false},tv:{days:14,limit:-5,used:'x',remaining:null,restricted:true}}),{status:200});}) as unknown as typeof fetch;
+ const q=await readSeerrQuota({url:'https://seerr.example.test',apiKey:'k',allowedOrigins:['https://seerr.example.test']},7,f);
+ assert.match(url,/\/api\/v1\/user\/7\/quota$/);assert.deepEqual(q.movie,{days:7,limit:10,used:6,remaining:4,restricted:false});assert.deepEqual(q.tv,{days:14,limit:0,used:0,remaining:0,restricted:true},'invalid numbers are clamped');
+ assert.throws(()=>parseQuota(null),/seerr_unavailable/);assert.throws(()=>parseQuota({movie:{}}),/seerr_unavailable/);
+ await assert.rejects(readSeerrQuota({url:'https://seerr.example.test',apiKey:'k',allowedOrigins:['https://seerr.example.test']},1,f),/invalid_seerr_identity/);
+});
