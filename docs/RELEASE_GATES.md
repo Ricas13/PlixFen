@@ -90,6 +90,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Security-event auditing (failed sign-ins, failed MFA, MFA enable/disable, password change/reset, per workspace, no sensitive metadata) with administrator notifications for repeated failures and MFA removal; backup outcome reporting with metrics/alerts
 - [x] Encryption-key rotation tool (`npm run rotate-keys`): context-bound re-encryption of all stored secrets, dry run, all-or-nothing, idempotent
 - [x] Guided onboarding for administrators, resellers and customers: per-user persisted checklist (progress derived from real data), coachmark that highlights the exact form to use, skip step / skip whole guide / restart, mobile layout, and a Getting started page; real-browser and database tests
+- [x] Charts and analytics: accessible server-rendered SVG charts (palette checked for light/dark, zero baseline, selective labels, hover titles, table view, empty states) for seller payments received and active paying customers, and for platform fees collected and platform usage
 - [x] Explicit provider capability matrix (Jellyfin watchdog is not a hard limit; Emby has no automated secure creation; Plex has no per-user stream limits)
 - [x] HTTP-level cross-tenant/role/CSRF/session attack tests, run against the RLS-enforced stack in CI
 - [ ] Live end-to-end and legal/commercial certification
@@ -114,5 +115,5 @@ These are **not done**; do not rely on them. Reasons are stated honestly: either
 - Migration: live and cross-provider migration, recurring-subscription migration, recovery after the original source account has been deleted.
 - Security: seller-level (reseller/customer) RLS inside an organisation (deliberately not added: capacity, wholesale and checkout accounting legitimately read rows across sellers of one organisation, so seller-scoped policies would break or be bypassed by privileged helper functions; separation is enforced by application checks and covered by attack tests), independent penetration test.
 - Customer self-service: media-account password self-reset (not built: Jellyfin's admin reset can leave an account passwordless, which this project forbids, and no verified Silo password API documentation was available; the one-time temporary credential reveal exists), Seerr portal beyond links.
-- Platform: tenant metering beyond daily active-customer snapshots, backup-failure staff notifications (alerts exist via metrics).
+- Platform: tenant metering beyond daily active-customer snapshots (analytics charts now show them), backup-failure staff notifications (alerts exist via metrics).
 - Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.

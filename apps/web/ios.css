@@ -127,3 +127,18 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .coach-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.coach-close{margin-left:auto;font-size:13px;color:var(--muted)}
 .coach-spot{position:fixed;z-index:65;border-radius:18px;pointer-events:none;box-shadow:0 0 0 9999px rgba(10,14,30,.42),0 0 0 3px var(--accent);transition:top .45s var(--ease-ios),left .45s var(--ease-ios),width .45s var(--ease-ios),height .45s var(--ease-ios)}
 @media(max-width:760px){.coach{left:12px;right:12px;width:auto;bottom:calc(var(--tab-h) + 24px + env(safe-area-inset-bottom))}}
+/* Charts (palette validated for light and dark; series-1 blue, series-2 orange) */
+.viz-section{--series-1:#257de0;--series-2:#f47230;--viz-grid:color-mix(in srgb,var(--text) 10%,transparent)}
+@media(prefers-color-scheme:dark){.viz-section{--series-1:#338ced;--series-2:#e76624}}
+.viz{margin:0;display:grid;gap:8px}.viz figcaption{display:grid;gap:2px}.viz figcaption span{font-size:13px;color:var(--muted)}
+.viz-svg{width:100%;height:auto;display:block;overflow:visible}
+.viz-grid{stroke:var(--viz-grid);stroke-width:1}.viz-ytick,.viz-xtick{font-size:11px;fill:var(--muted)}.viz-label{font-size:12px;font-weight:650;fill:var(--text)}
+.viz-bar{fill:var(--series-1);transition:opacity .2s var(--ease-ios)}.viz-hit:hover .viz-bar,.viz-hit:focus-within .viz-bar{opacity:.75}
+.viz-hitbox{fill:transparent}.viz-hit:hover .viz-hitbox{fill:color-mix(in srgb,var(--text) 5%,transparent)}
+.viz-line{fill:none;stroke:var(--series-1);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.viz-area{fill:color-mix(in srgb,var(--series-1) 14%,transparent);stroke:none}
+.viz-dot{fill:var(--series-1);stroke:var(--panel);stroke-width:2}
+.viz-empty{padding:28px 12px;text-align:center;color:var(--muted);font-size:14px;border-radius:14px;background:color-mix(in srgb,var(--text) 4%,transparent)}
+.viz-table summary{font-size:13px;color:var(--accent);cursor:pointer;font-weight:600}.viz-table table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.viz-table th,.viz-table td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--hair)}.viz-table td:last-child,.viz-table th:last-child{text-align:right}
+.viz-grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px}
+.step-actions form .button,.coach-actions form .button,.guide-foot form .button{background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text);box-shadow:none;font-weight:600;padding:7px 12px;border-radius:11px;font-size:13px}
+.guide-foot form .button{color:var(--muted)}

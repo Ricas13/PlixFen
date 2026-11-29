@@ -60,6 +60,7 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/seerr-enforcement-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/customer-credit-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/onboarding-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/analytics-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/platform-billing-db-smoke.ts
           docker compose restart app
