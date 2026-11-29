@@ -32,7 +32,7 @@ your.domain {
 }
 ```
 
-nginx: `proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;`. Do not expose port 3000 publicly (`PLIXFEN_BIND` defaults to loopback). Webhook endpoints (`/webhooks/...`) must be reachable from Stripe/PayPal; everything else may be restricted. The login throttle keys on the socket address, so behind a proxy all clients share one bucket until a trusted-proxy setting is added; rate-limit at the proxy as well.
+nginx: `proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme;`. Do not expose port 3000 publicly (`PLIXFEN_BIND` defaults to loopback). Webhook endpoints (`/webhooks/...`) must be reachable from Stripe/PayPal; everything else may be restricted. Throttles (login failures, registration, password reset) key on the client address. Behind a proxy set `TRUSTED_PROXY_HOPS` to the number of reverse proxies you control (usually `1`); the app then reads that entry from the right of `X-Forwarded-For`. Leave it at `0` when the app is directly exposed, so clients cannot spoof their address. If it is left at `0` behind a proxy, all users share one bucket and ten failed logins lock everyone out.
 
 ## 3. Health, metrics and alerting
 

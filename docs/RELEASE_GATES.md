@@ -103,7 +103,7 @@ These are **not done**; do not rely on them. Reasons are stated honestly: either
 - Providers: Plex invitation/sharing adapter, Plex suspension, Emby automated account creation (deliberately unsupported; staged-account attach only), live certification of all adapters.
 - Seerr: account import/provisioning, permission and request-quota management, suspension/restoration (still read-only linkage; the per-user permission and quota API shapes were not verifiable offline).
 - Migration: post-cutover recovery/reverse migration, live and cross-provider migration, recurring-subscription migration.
-- Security: seller-level (reseller/customer) RLS inside an organisation, automated encryption-key rotation, trusted-proxy client-address handling for throttles, independent penetration test.
+- Security: seller-level (reseller/customer) RLS inside an organisation, automated encryption-key rotation, independent penetration test.
 - Customer self-service: email verification at registration, media-account credential self-reset beyond sandbox, Seerr portal beyond links.
 - Platform: tenant metering beyond daily active-customer snapshots, security-event and backup-failure notifications.
 - Not verifiable here: Docker Compose installation and upgrade drills (no Docker daemon in the build sandbox; they run in CI), real offsite backups.
