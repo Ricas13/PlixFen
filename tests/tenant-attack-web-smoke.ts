@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {pool,migrate} from '../packages/db/connection.ts';
+// Attempts to cross tenant, role and CSRF boundaries over HTTP with real sessions. Server on :3000.
+await migrate();
+const base='http://127.0.0.1:3000',R=()=>randomUUID(),q=(s:string,a:unknown[]=[])=>pool.query(s,a);
+const mk=async(org:string,seller:string,role:string)=>{const u=R(),raw=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');await q('INSERT INTO users(id,email) VALUES($1,$2)',[u,u+'@example.test']);await q('INSERT INTO memberships VALUES($1,$2,$3,$4)',[org,seller,u,role]);await q("INSERT INTO web_sessions VALUES($1,$2,$3,$4,$5,now()+interval '1 hour')",[createHash('sha256').update(raw).digest('hex'),csrf,org,seller,u]);return {u,cookie:'plixfen_session='+raw,csrf};};
+const call=(m:string,path:string,who:{cookie:string;csrf:string}|null,fields:Record<string,string>={},opts:{origin?:string|null;csrf?:boolean}={})=>fetch(base+path,{method:m,redirect:'manual',headers:{...(who?{Cookie:who.cookie}:{}),...(m==='POST'?{'Content-Type':'application/x-www-form-urlencoded',...(opts.origin===null?{}:{Origin:opts.origin??base})}:{})},body:m==='POST'?new URLSearchParams({...(who&&opts.csrf!==false?{csrf:who.csrf}:{}),...fields}):undefined});
+const A=R(),B=R(),sa=R(),sb=R(),rsA=R(),caseB=R();
+try{
+ for(const [o,s,n] of [[A,sa,'A'],[B,sb,'B']] as const){await q('INSERT INTO organisations VALUES($1,$2)',[o,'Attack '+n]);await q("INSERT INTO sellers VALUES($1,$2,'admin')",[o,s]);}
+ await q("INSERT INTO sellers VALUES($1,$2,'reseller')",[A,rsA]);await q("INSERT INTO reseller_agreements(organisation_id,seller_id,mode,status) VALUES($1,$2,'credits','active')",[A,rsA]);
+ const adminA=await mk(A,sa,'admin'),adminB=await mk(B,sb,'admin'),custA=await mk(A,sa,'customer'),resA=await mk(A,rsA,'reseller');
+ await q("INSERT INTO wholesale_refund_cases(organisation_id,seller_id,id,purchase_id,kind,purchased_units,price_minor,refunded_minor,entitlement_units,state) VALUES($1,$2,$3,$4,'credits',100,1000,500,50,'open')",[B,sb,caseB,R()]);
+ await q("INSERT INTO inbox_notifications(organisation_id,seller_id,id,audience,kind,message,event_key) VALUES($1,$2,$3,'staff','low_credit','B only secret message','k')",[B,sb,R()]);
+ const status=async(p:Promise<Response>)=>(await p).status;
+ // Cross-tenant object access: tenant A admin cannot resolve or see tenant B's records.
+ assert.equal(await status(call('POST','/refund-cases/resolve',adminA,{case:caseB,resolution:'write_off'})),400);
+ assert.equal((await q('SELECT state,written_off_units FROM wholesale_refund_cases WHERE id=$1',[caseB])).rows[0].state,'open','B case untouched');
+ assert.ok(!(await (await call('GET','/inbox',adminA)).text()).includes('B only secret message'),'inbox never leaks other tenants');
+ assert.equal(await status(call('GET','/billing/invoice/'+R(),adminA)),404);
+ assert.equal(await status(call('POST','/reconciliation/ack',adminA,{finding:R()})),303,'unknown finding is a no-op redirect');
+ // Customer and reseller cannot reach administrator functions.
+ for(const p of ['/refund-cases','/reconciliation','/servers','/payments','/platform/finance','/platform','/trials','/resellers'])assert.equal(await status(call('GET',p,custA)),403,'customer GET '+p);
+ for(const [p,f] of [['/refund-cases/policy',{credits:'manual',membership:'manual'}],['/refund-cases/resolve',{case:caseB,resolution:'write_off'}],['/storefront/branding',{name:'x',accent:'#0a7d3b',logo:''}],['/storefront/registration',{enabled:'yes',cap:'5'}],['/platform/finance/tax',{legal:'x'}],['/platform/finance/suspend',{tenant:B,suspend:'yes'}]] as const)assert.equal(await status(call('POST',p,custA,f as any)),403,'customer POST '+p);
+ for(const [p,f] of [['/refund-cases/policy',{credits:'manual',membership:'manual'}],['/refund-cases/resolve',{case:caseB,resolution:'write_off'}],['/platform/finance/suspend',{tenant:B,suspend:'yes'}],['/resellers/funding-offer',{target:rsA,kind:'credits',amount:'1',price:'1',currency:'GBP'}]] as const)assert.equal(await status(call('POST',p,resA,f as any)),403,'reseller POST '+p);
+ assert.equal((await q('SELECT billing_suspended_at FROM organisations WHERE id=$1',[B])).rows[0].billing_suspended_at,null,'no cross-tenant suspension');
+ // Platform operator pages require operator status even for administrators.
+ assert.equal(await status(call('GET','/platform/finance',adminA)),403);assert.equal(await status(call('POST','/platform/finance/issue',adminA,{statement:R()})),403);
+ // Tenant identity switching only between own memberships.
+ assert.equal(await status(call('POST','/switch',custA,{org:B,seller:sb})),403);
+ assert.equal((await q('SELECT organisation_id FROM web_sessions WHERE user_id=$1',[custA.u])).rows[0].organisation_id,A);
+ // CSRF and origin checks.
+ assert.equal(await status(call('POST','/storefront/branding',adminA,{name:'x',accent:'#0a7d3b',logo:''},{csrf:false})),403);
+ assert.equal(await status(call('POST','/storefront/branding',adminA,{name:'x',accent:'#0a7d3b',logo:''},{origin:'https://evil.example'})),403);
+ assert.equal(await status(call('POST','/storefront/branding',adminA,{name:'x',accent:'#0a7d3b',logo:''},{origin:null})),403);
+ // Unauthenticated and forged sessions.
+ assert.equal(await status(call('GET','/refund-cases',null)),303);assert.equal(await status(call('GET','/refund-cases',{cookie:'plixfen_session='+'a'.repeat(64),csrf:''})),303);assert.equal(await status(call('GET','/metrics',adminA)),404);
+ // Joining a storefront that has registration disabled is refused.
+ assert.equal(await status(call('POST','/join',custA,{seller:sb})),400);
+ console.log('Cross-tenant, role, CSRF and session attack attempts all blocked');
+}finally{await pool.end();}
