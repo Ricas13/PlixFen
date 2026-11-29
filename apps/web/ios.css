@@ -99,3 +99,4 @@ body.title-hidden .top-title{opacity:1;transform:translate(-50%,0)}
 .shop-actions{display:flex;gap:10px;align-items:center}.shop-actions form{margin:0}
 .invoice{max-width:640px}.invoice .item{padding:12px 0}.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}.actions form{display:flex;gap:8px;align-items:flex-end;margin:0}
 .badge[hidden]{display:none}.editor .chip{justify-self:start}
+.caps{list-style:none;padding:0;margin:0;display:grid;gap:12px}.caps small{color:var(--muted);line-height:1.45}
