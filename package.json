@@ -10,7 +10,8 @@
     "start": "node --experimental-strip-types apps/web/admin.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "worker": "node --experimental-strip-types apps/worker/main.ts"
+    "worker": "node --experimental-strip-types apps/worker/main.ts",
+    "rotate-keys": "node --experimental-strip-types apps/migrate/rotate-keys.ts"
   },
   "devDependencies": {
     "typescript": "5.8.3",

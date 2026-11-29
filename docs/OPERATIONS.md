@@ -88,7 +88,12 @@ Rollback: migrations are not reversible. To roll back after a migration ran, sto
 
 - **Database roles**: change `PG_RUNTIME_PASSWORD` / `PG_SYSTEM_PASSWORD`, run the migrator (`docker compose -f compose.yaml -f compose.secure.yaml run --rm migrator`), restart app and worker.
 - **`METRICS_TOKEN`**: change the variable and restart the app; update the scraper.
-- **`AUTH_ENCRYPTION_KEY` / `MEDIA_ENCRYPTION_KEY`**: credentials are encrypted with AES-GCM bound to their tenant context. There is no automated re-encryption yet: rotating the key requires re-entering PayPal/notification/media credentials (and TOTP re-enrolment for MFA users) under the new key. Keep the previous key until every stored credential has been re-entered, and back keys up separately from database backups.
+- **`AUTH_ENCRYPTION_KEY` / `MEDIA_ENCRYPTION_KEY`**: stored secrets are AES-GCM encrypted and bound to their tenant context. Rotate with the built-in tool (it re-encrypts every secret in one transaction, refuses to touch anything if any row cannot be decrypted with the old key, and is safe to re-run):
+  1. Back up the database and keep the old keys. Generate new 64-hex keys (`openssl rand -hex 32`).
+  2. Stop the app and worker (or run in a maintenance window).
+  3. Dry run: `OLD_MEDIA_ENCRYPTION_KEY=… NEW_MEDIA_ENCRYPTION_KEY=… OLD_AUTH_ENCRYPTION_KEY=… NEW_AUTH_ENCRYPTION_KEY=… docker compose run --rm --no-deps -e … app npm run rotate-keys` (either key pair may be omitted to rotate only the other).
+  4. Apply: the same command with `-- --apply`.
+  5. Put the new keys in `.env`, restart, and verify a payment merchant, a media server and an MFA login. Keep the old keys until verified, then destroy them. Keys are never included in database backups; back them up separately.
 - **Stripe/PayPal secrets**: rotate at the provider, update the environment, re-verify the merchant on the Payments screen.
 
 ## 8. Incident basics
