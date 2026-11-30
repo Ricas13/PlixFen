@@ -1,0 +1,20 @@
+import {pool} from './connection.ts';
+import {explainAccess,type Facts,type Explained} from '../domain/access-explain.ts';
+import {addressesFor,sharingThreshold} from './sharing.ts';
+import {sharingNote} from '../domain/sharing.ts';
+type Actor={organisationId:string;sellerId:string;userId:string};
+// Gathers the facts for one of the signed-in seller's own customers (read-only) and explains them.
+export async function whyAccess(a:Actor,customerId:string):Promise<Explained|null>{
+ const org=a.organisationId,seller=a.sellerId;
+ const cust=(await pool.query('SELECT display_name FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,customerId])).rows[0];if(!cust)return null;
+ const subs=(await pool.query("SELECT s.id,s.state,s.period_start,s.period_end,s.price_minor,s.currency,v.name AS plan,m.location,d.delivery_state,d.policy,sa.state AS prov,(SELECT count(*)::int FROM provider_jobs j WHERE j.organisation_id=s.organisation_id AND j.seller_id=s.seller_id AND j.state='failed' AND j.payload->>'subscriptionId'=s.id::text) AS failed_jobs,(SELECT j.last_error FROM provider_jobs j WHERE j.organisation_id=s.organisation_id AND j.seller_id=s.seller_id AND j.state='failed' AND j.payload->>'subscriptionId'=s.id::text ORDER BY j.available_at DESC LIMIT 1) AS last_error,ARRAY(SELECT h.source||'|'||h.reason FROM subscription_access_holds h WHERE (h.organisation_id,h.seller_id,h.subscription_id)=(s.organisation_id,s.seller_id,s.id) AND h.released_at IS NULL) AS holds FROM commercial_subscriptions s JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) JOIN media_servers m ON (m.organisation_id,m.id)=(s.organisation_id,s.server_id) LEFT JOIN desired_access d ON (d.organisation_id,d.seller_id,d.subscription_id)=(s.organisation_id,s.seller_id,s.id) LEFT JOIN sandbox_assignments sa ON (sa.organisation_id,sa.seller_id,sa.subscription_id)=(s.organisation_id,s.seller_id,s.id) WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.customer_id=$3 ORDER BY s.period_end DESC LIMIT 10",[org,seller,customerId])).rows;
+ const ag=(await pool.query('SELECT mode,status,paid_through,manual_suspended_at FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2',[org,seller])).rows[0];
+ const now=Date.now();const allowed=!ag||(!ag.manual_suspended_at&&ag.status==='active'&&(ag.mode==='credits'||(ag.paid_through&&new Date(ag.paid_through).getTime()>now)));
+ const why=!ag||allowed?'':ag.manual_suspended_at?'suspended by the administrator':ag.status!=='active'?'not active':'membership has run out';
+ const pay=(await pool.query("SELECT t.amount_minor,t.currency,t.settled_at FROM payment_transactions t JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(t.organisation_id,t.seller_id,t.checkout_id) WHERE t.organisation_id=$1 AND t.seller_id=$2 AND q.customer_id=$3 ORDER BY t.settled_at DESC LIMIT 1",[org,seller,customerId])).rows[0];
+ const open=Number((await pool.query("SELECT count(*)::int AS n FROM payment_exceptions WHERE organisation_id=$1 AND seller_id=$2 AND state='open'",[org,seller])).rows[0].n);
+ const facts:Facts={customer:cust.display_name,openPaymentChecks:open,recentPayment:pay?{amount:(Number(pay.amount_minor)/100).toFixed(2)+' '+pay.currency,at:pay.settled_at}:null,
+  subscriptions:subs.map(r=>({id:r.id,plan:r.plan,location:r.location,state:r.state,periodStart:r.period_start,periodEnd:r.period_end,price:(Number(r.price_minor)/100).toFixed(2)+' '+r.currency,
+   holds:(r.holds as string[]).map(h=>{const [source,...rest]=h.split('|');return {source:source!,reason:rest.join('|')};}),resellerAllowed:allowed,resellerReason:why,deliveryState:r.delivery_state,missingLibraries:Array.isArray(r.policy?.missing)?r.policy.missing:[],provisioning:r.prov,failedJobs:r.failed_jobs,lastJobError:r.last_error?String(r.last_error).replace(/[^a-z0-9_ :.-]/gi,'').slice(0,60):null}))};
+ const out=explainAccess(facts);const note=sharingNote(await addressesFor(org,seller,customerId),sharingThreshold());if(note)out.notes.push(note);return out;
+}

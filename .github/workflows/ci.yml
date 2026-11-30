@@ -88,6 +88,8 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/payment-exceptions-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/impersonation-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/config-check-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/access-explain-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/diagnostics-sharing-db-smoke.ts
           docker compose exec -T -e LOAD_SCALE=0.1 app node --experimental-strip-types tests/load/load-test.ts --enforce
           docker compose exec -T app node tests/ha-smoke.mjs
           docker compose exec -T app node --experimental-strip-types tests/analytics-db-smoke.ts

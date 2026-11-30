@@ -11,6 +11,7 @@ import {reserveCheckoutFunding,finalizeCheckoutFunding} from './checkout-funding
 import {handleStripeRecurringEvent} from './recurring.ts';
 import {recordStripeTestRefund} from './refunds.ts';
 import {recordStripeDispute} from './disputes.ts';
+import {noteException} from './payment-exception-log.ts';
 import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
@@ -89,9 +90,6 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
 // customer is known, access is granted. Anything unusual (a different amount, paid after the checkout expired, paid twice, no matching checkout) is stored in
 // payment_exceptions for a person to repair, instead of being rejected and left to the processor's retries while the customer waits.
 type Evidence={account:string;checkoutId:string;sessionId:string;paymentId:string;eventId:string;kind:string;amountMinor:number;currency:string};
-async function noteException(c:PoolClient,scope:string[],merchantId:string,provider:string,e:{paymentId:string;kind:string;payment?:string|null;checkout?:string|null;subscription?:string|null;customer?:string|null;amount:number;expected?:number|null;currency:string;detail:string}){
- await c.query("INSERT INTO payment_exceptions(organisation_id,seller_id,id,merchant_id,provider,external_payment_id,kind,payment_id,checkout_id,subscription_id,customer_id,amount_minor,expected_minor,currency,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(organisation_id,seller_id,provider,external_payment_id,kind) DO NOTHING",[...scope,randomUUID(),merchantId,provider,e.paymentId.slice(0,100),e.kind,e.payment??null,e.checkout??null,e.subscription??null,e.customer??null,e.amount,e.expected??null,e.currency,e.detail.slice(0,300)]);
-}
 export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:Evidence){
  const c=await pool.connect();try{await c.query('BEGIN');
  const merchants=await c.query("SELECT * FROM merchant_accounts WHERE provider=$2 AND external_account_id=$1 AND test_mode AND status='verified'",[evidence.account,provider]);if(merchants.rowCount!==1)throw Error('merchant_not_configured');

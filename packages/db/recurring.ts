@@ -1,3 +1,4 @@
+import {noteException} from './payment-exception-log.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseRecurringEvent,cancelStripeRecurring,restoreStripeRecurring,createStripePortalSession,repriceStripeSubscription} from '../domain/stripe-recurring.ts';
@@ -30,28 +31,37 @@ export async function handleStripeRecurringEvent(raw:Buffer,signature:string,sec
  await c.query('COMMIT');return {status:'recurring_payment_failed'} as const;
  }
  const prior=await c.query('SELECT r.*,p.external_payment_id FROM recurring_invoice_receipts r JOIN payment_transactions p ON (p.organisation_id,p.seller_id,p.id)=(r.organisation_id,r.seller_id,r.payment_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND r.merchant_id=$3 AND r.external_invoice_id=$4',[...scope,merchant.id,e.invoiceId]);
- if(prior.rowCount){if(prior.rows[0].external_payment_id!==e.paymentId||prior.rows[0].contract_id!==contract.id)throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:contract.subscription_id as string} as const;}
+ const flags:{kind:string;detail:string}[]=[];
+ if(prior.rowCount){
+  if(prior.rows[0].external_payment_id!==e.paymentId||prior.rows[0].contract_id!==contract.id){
+   // The same invoice was paid by a different payment: keep the first, flag this one for a person (usually a refund).
+   await noteException(c,scope,merchant.id,'stripe',{paymentId:e.paymentId,kind:'extra_payment',subscription:contract.subscription_id??null,customer:q.customer_id,amount:e.amountMinor,currency:e.currency,detail:'This subscription invoice was paid twice. The customer already has access from the first payment. Usually refund this one in Stripe.'});
+   await c.query('COMMIT');return {status:'needs_repair',reason:'extra_payment',subscriptionId:contract.subscription_id as string} as const;}
+  await c.query('COMMIT');return {status:'duplicate',subscriptionId:contract.subscription_id as string} as const;}
  // Effective plan for this invoice's service period: an applied (provider-confirmed) plan change whose effective date has been reached,
  // otherwise the contract's current plan. Replays of older invoices are caught above by the receipt check.
  const changeRow=(await c.query("SELECT * FROM recurring_plan_changes WHERE organisation_id=$1 AND seller_id=$2 AND contract_id=$3 AND state='applied' AND effective_from<=to_timestamp($4) ORDER BY effective_from DESC LIMIT 1 FOR UPDATE",[...scope,contract.id,e.start])).rows[0];
  const eff={version:changeRow?changeRow.to_version_id:(contract.current_version_id??q.version_id),price:Number(changeRow?changeRow.new_price_minor:(contract.current_price_minor??q.price_minor)),name:String(changeRow?changeRow.new_name:(contract.current_name??q.name))};
- if(eff.price!==e.amountMinor||q.currency!==e.currency||e.end-e.start!==Number(q.duration_days)*86400)throw Error('settlement_mismatch');
- if(contract.status==='ended')throw Error('recurring_requires_review');
+ // Accept first, repair later: what Stripe actually billed and collected is what is recorded, and the invoice's own period is what the customer gets.
+ if(eff.price!==e.amountMinor||q.currency!==e.currency||e.end-e.start!==Number(q.duration_days)*86400)flags.push({kind:'amount_differs',detail:'The invoice differs from the plan (expected '+(eff.price/100).toFixed(2)+' '+q.currency+' for '+q.duration_days+' days; received '+(e.amountMinor/100).toFixed(2)+' '+e.currency+' for '+Math.round((e.end-e.start)/86400)+' days). Access follows the period Stripe billed.'});
+ if(contract.status==='ended')flags.push({kind:'needs_review',detail:'This subscription had already been ended when a payment for it arrived. Access was extended anyway; check whether to refund.'});
  const start=new Date(e.start*1000),end=new Date(e.end*1000),sub=contract.subscription_id??randomUUID(),payment=randomUUID(),purchase=contract.subscription_id?randomUUID():q.id;
  if(contract.subscription_id){
- const current=await c.query('SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[...scope,sub]);const s=current.rows[0];if(!s||![eff.version,changeRow?.from_version_id,contract.current_version_id??q.version_id].includes(s.version_id)||s.server_id!==q.server_id||new Date(s.period_end).getTime()!==start.getTime()||!['paid','expired'].includes(s.state))throw Error('recurring_requires_review');
+ const current=await c.query('SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[...scope,sub]);const s=current.rows[0];if(!s)throw Error('recurring_requires_review');
+ if(![eff.version,changeRow?.from_version_id,contract.current_version_id??q.version_id].includes(s.version_id)||s.server_id!==q.server_id||new Date(s.period_end).getTime()!==start.getTime()||!['paid','expired'].includes(s.state))flags.push({kind:'needs_review',detail:'This invoice did not follow on from the customer\'s current period (different dates, plan or state). Access runs to the end of the period Stripe billed; check the dates and plan are right.'});
  await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,state,expires_at,subscription_id,billing_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'settled',now(),$13,'recurring')",[...scope,purchase,q.customer_id,merchant.id,eff.version,q.server_id,q.provider,eff.name+' — renewal',eff.price,q.currency,q.duration_days,sub]);
- await c.query("UPDATE commercial_subscriptions SET period_end=$4,state=CASE WHEN $4::timestamptz>now() THEN 'paid' ELSE 'expired' END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,sub,end]);
+ await c.query("UPDATE commercial_subscriptions SET period_end=GREATEST(period_end,$4::timestamptz),state=CASE WHEN GREATEST(period_end,$4::timestamptz)>now() THEN 'paid' ELSE 'expired' END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,sub,end]);
  }else{
- if(q.state!=='pending')throw Error('recurring_requires_review');
+ if(q.state!=='pending')flags.push({kind:'paid_after_expiry',detail:'The first payment arrived after its checkout had closed. Access was given anyway.'});
  await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $9::timestamptz>now() THEN 'paid' ELSE 'expired' END,$8,$9,$10,$11)",[...scope,sub,q.customer_id,q.version_id,q.provider,q.server_id,start,end,q.price_minor,q.currency]);
  await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
  }
  const ev=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,'invoice.paid') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,e.account,e.eventId]);if(!ev.rowCount)throw Error('settlement_event_conflict');
- await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,merchant.id,purchase,e.paymentId,eff.price,q.currency]);
- await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,start,end,eff.price,q.currency]);
+ await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,merchant.id,purchase,e.paymentId,e.amountMinor,e.currency]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,start,end,e.amountMinor,e.currency]);
  await c.query('INSERT INTO recurring_invoice_receipts VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,merchant.id,e.invoiceId,contract.id,payment,start,end]);
  await c.query("UPDATE recurring_contracts SET subscription_id=$4,status='active' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id,sub]);
+ for(const f of flags)await noteException(c,scope,merchant.id,'stripe',{paymentId:e.paymentId,kind:f.kind,payment,subscription:sub,customer:q.customer_id,amount:e.amountMinor,expected:eff.price,currency:e.currency,detail:f.detail});
  if(changeRow){
   // The scheduled change takes effect with this invoice: switch the entitlement and make the new plan the contract's current plan.
   await c.query('UPDATE commercial_subscriptions SET version_id=$4,price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,sub,eff.version,eff.price]);

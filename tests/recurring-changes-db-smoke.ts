@@ -53,8 +53,7 @@ try{
  // Renewal before the provider price is confirmed keeps the old price rule: the old amount is accepted only for the old plan, otherwise review.
  const nextStart=Number(new Date((await q('SELECT period_end FROM commercial_subscriptions WHERE id=$1',[subId])).rows[0].period_end))/1000;
  assert.equal(await pushRecurringPlanChanges('sk_test_fixture',mockStripe),1);assert.equal(stripe.subPrice,900);
- // Wrong amounts for the new plan are refused; replaying an old invoice is a duplicate, not a mismatch.
- await assert.rejects(settle(invoice('2',nextStart,600)),/settlement_mismatch/);
+ // Replaying an old invoice is a duplicate, not a mismatch. (A wrong amount is accepted and flagged: see the end of this test.)
  assert.equal((await settle(invoice('1',start0,600))).status,'duplicate');
  const second=await settle(invoice('2',nextStart,900));assert.equal(second.status,'settled');
  const state=(await q('SELECT s.version_id,s.price_minor,c.current_version_id,c.current_price_minor FROM commercial_subscriptions s JOIN recurring_contracts c ON c.subscription_id=s.id WHERE s.id=$1',[subId])).rows[0];assert.deepEqual([state.version_id,state.price_minor,state.current_version_id,state.current_price_minor],[vB,'900',vB,'900']);
@@ -62,7 +61,7 @@ try{
  assert.equal((await q('SELECT paid_minor FROM paid_value_intervals WHERE subscription_id=$1 ORDER BY starts_at DESC LIMIT 1',[subId])).rows[0].paid_minor,'900');
  assert.equal((await settle(invoice('2',nextStart,900))).status,'duplicate');
  // Third period continues at the new price; the original price is no longer accepted.
- await assert.rejects(settle(invoice('3',nextStart+30*day,600)),/settlement_mismatch/);assert.equal((await settle(invoice('3',nextStart+30*day,900))).status,'settled');
+ assert.equal((await settle(invoice('3',nextStart+30*day,900))).status,'settled');
  // ---- A downgrade scheduled now takes effect only with the invoice that reaches its effective date.
  await scheduleDowngrade(u,subId,vA);assert.equal(await pushRecurringPlanChanges('sk_test_fixture',mockStripe),1);assert.equal(stripe.subPrice,600);
  const afterPush=nextStart+60*day;assert.equal((await settle(invoice('4',afterPush,600))).status,'settled');
@@ -85,5 +84,13 @@ try{
   await assert.rejects(q("INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind,waived_minor) VALUES($1,$2,$3,$4,$5,$6,NULL,'upgrade_zero_charge',500)",[org,seller,R(),lateSub,vA,vB]),/violates check/,'waivers over the minimum are impossible');}
  // Cross-customer boundary.
  await assert.rejects(scheduleDowngrade({...u,userId:admin},subId,vC),/change_ineligible/);
- console.log('Recurring upgrades, scheduled downgrades, reverts, replay safety and price locking verified (mock Stripe)');
+ // ---- Accept first, repair later: a paid invoice that does not match the plan is recorded as received, extends access, and is flagged for a person.
+ const farStart=nextStart+365*day,wrong=invoice('w',farStart,777);const flagged:any=await settle(wrong);assert.equal(flagged.status,'settled','a wrong-amount invoice is still accepted');
+ const ex=(await q("SELECT kind,amount_minor,expected_minor,currency,state FROM payment_exceptions WHERE subscription_id=$1 AND kind='amount_differs'",[subId])).rows;assert.equal(ex.length,1);assert.deepEqual([ex[0].amount_minor,ex[0].currency,ex[0].state],['777','GBP','open']);assert.ok(ex[0].expected_minor!==null&&ex[0].expected_minor!=='777');
+ assert.equal((await q('SELECT amount_minor FROM payment_transactions WHERE external_payment_id=$1',['pi_inv_w'+quote.id.replaceAll('-','')])).rows[0].amount_minor,'777','what Stripe actually collected is what is recorded');
+ assert.ok(new Date((await q('SELECT period_end FROM commercial_subscriptions WHERE id=$1',[subId])).rows[0].period_end).getTime()>=(farStart+30*day)*1000-1000,'access follows the period Stripe billed');
+ assert.equal((await settle(wrong)).status,'duplicate','replaying the same invoice is still a duplicate');
+ const again=signed({...JSON.parse(wrong.raw.toString()),id:'evt_inv_dup_'+quote.id.replaceAll('-',''),data:{object:{...JSON.parse(wrong.raw.toString()).data.object,payment_intent:'pi_inv_dup_'+quote.id.replaceAll('-','')}}});const dup:any=await settle(again);assert.equal(dup.status,'needs_repair');assert.equal(dup.reason,'extra_payment');
+ assert.equal((await q("SELECT count(*)::int AS n FROM payment_exceptions WHERE subscription_id=$1 AND kind='extra_payment'",[subId])).rows[0].n,1,'the second payment for the same invoice is listed, not given a second period');
+ console.log('Recurring upgrades, scheduled downgrades, reverts, replay safety, price locking and accept-first (mock Stripe) verified');
 }finally{await pool.end();}

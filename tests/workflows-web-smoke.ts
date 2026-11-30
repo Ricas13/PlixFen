@@ -93,7 +93,21 @@ try{
  assert.equal((await call('POST','/repairs/resolve',cust2s,{id:ex3,note:'x'})).status,403,'customers cannot');assert.equal((await call('POST','/repairs/resolve',adminB,{id:ex3,note:'x'})).status,400,'another tenant cannot');assert.equal((await q('SELECT state FROM payment_exceptions WHERE id=$1',[ex3])).rows[0].state,'open');
  assert.equal((await call('GET','/exports/payment_repairs',admin)).status,200);
  page=await (await call('GET','/shop/payment-return',null)).text();assert.ok(page.includes('Thank you')&&!page.includes('does not confirm'),'friendly return page');
- console.log('Workflow web checks passed: manual access, chargebacks, customer import, terms, account deletion, payment repairs');
+
+ // ================= 6. Customer search filter and the "why" page
+ const findme=await A.extraCustomer('findme.unique@x.test','Findable Person');
+ page=await (await call('GET','/customers?q=findme.unique',admin)).text();assert.ok(page.includes('Findable Person'),'filter finds the customer');assert.equal((page.match(/href="\/customers\/why\?customer=/g)||[]).length,1,'and the list shows only that one');assert.ok(page.includes('Show everyone'));
+ page=await (await call('GET','/customers?q='+encodeURIComponent('<script>alert(1)</script>'),admin)).text();assert.ok(!page.includes('<script>alert(1)</script>')&&page.includes('Nobody matches'),'the query is escaped');
+ page=await (await call('GET','/search?q=findme.unique',admin)).text();assert.ok(page.includes('/customers?q=findme.unique'),'search results lead to that one customer');
+ r=await call('GET','/customers/why?customer='+findme,admin);page=await r.text();assert.equal(r.status,200);assert.ok(page.includes('Why this access?')&&page.includes('has no plan yet'));
+ await call('POST','/grants/add',admin,{customer:findme,plan,days:'30',kind:'comp',method:'',amount:'',currency:'',note:''});
+ page=await (await call('GET','/customers/why?customer='+findme,admin)).text();assert.ok(page.includes('Has access')&&page.includes('Active until'),'explains an active customer');
+ assert.equal((await call('GET','/customers/why?customer=not-a-uuid',admin)).status,400);assert.equal((await call('GET','/customers/why?customer='+R2(),admin)).status,404);assert.equal((await call('GET','/customers/why?customer='+findme,adminB)).status,404,'another tenant cannot look');assert.equal((await call('GET','/customers/why?customer='+findme,cust2s)).status,403,'customers cannot');
+
+ r=await call('GET','/diagnostics.txt',admin);const dg=await r.text();assert.equal(r.status,200);assert.ok((r.headers.get('content-disposition')??'').includes('plixfen-diagnostics.txt')&&dg.includes('PlixFen diagnostics')&&dg.includes('This workspace'));assert.ok(!dg.includes('@'),'no email addresses in the diagnostics');
+ assert.equal((await call('GET','/diagnostics.txt',cust2s)).status,403,'customers cannot download diagnostics');
+ page=await (await call('GET','/customers?sharing=1',admin)).text();assert.ok(page.includes('Nobody matches')||page.includes('Nothing here yet'),'the sharing filter shows only flagged customers (none here)');
+ console.log('Workflow web checks passed: manual access, chargebacks, customer import, terms, account deletion, payment repairs, search filter, why page, diagnostics');
 }finally{
  const soft=async(sql:string,a:unknown[])=>{try{await q(sql,a);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};
  for(const t of [A,B]){await soft('DELETE FROM web_sessions WHERE organisation_id=$1',[t.org]);await soft('DELETE FROM memberships WHERE organisation_id=$1 AND user_id IN (SELECT id FROM users WHERE email LIKE $2)',[t.org,'%@w.test']);for(const tb of ['terms_acceptances','storefront_registration','seller_branding','registration_events'])await soft('DELETE FROM '+tb+' WHERE organisation_id=$1',[t.org]);await t.cleanup();}

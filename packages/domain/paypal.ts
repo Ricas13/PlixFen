@@ -29,8 +29,12 @@ export async function createPayPalOrder(c:PayPalCredentials,q:Quote,publicOrigin
 }
 export function paypalCaptureEvidence(data:any,q:Quote,merchant:string,orderId:string){
  if(data.id!==orderId||data.status!=='COMPLETED')throw Error('paypal_capture_not_complete');const unit=purchase(data,q,merchant);const captures=unit.payments?.captures;
- if(!Array.isArray(captures)||captures.length!==1)throw Error('paypal_capture_mismatch');const cap=captures[0];if(!validId(cap.id)||cap.status!=='COMPLETED'||cap.final_capture!==true||cap.amount?.currency_code!==q.currency||cap.amount?.value!==paypalMoney(q.amountMinor))throw Error('paypal_capture_mismatch');
- return {account:merchant,checkoutId:q.id,sessionId:orderId,paymentId:cap.id as string,eventId:'capture:'+cap.id,kind:'PAYMENT.CAPTURE.COMPLETED',amountMinor:q.amountMinor,currency:q.currency};
+ if(!Array.isArray(captures)||captures.length!==1)throw Error('paypal_capture_mismatch');const cap=captures[0];if(!validId(cap.id)||cap.status!=='COMPLETED'||cap.final_capture!==true)throw Error('paypal_capture_mismatch');
+ // Accept first, repair later: the order itself was matched to our checkout above (merchant, reference and order id), so what PayPal actually captured is what is recorded.
+ // A different amount than quoted is flagged for a person when it is settled, instead of leaving money taken and no access.
+ const cur=String(cap.amount?.currency_code??''),val=String(cap.amount?.value??'');if(!isSupportedCurrency(cur)||!/^\d{1,9}(\.\d{1,2})?$/.test(val))throw Error('paypal_capture_mismatch');
+ const [whole,frac='']=val.split('.');const actual=Number(whole)*100+Number(frac.padEnd(2,'0'));if(!Number.isSafeInteger(actual)||actual<=0)throw Error('paypal_capture_mismatch');
+ return {account:merchant,checkoutId:q.id,sessionId:orderId,paymentId:cap.id as string,eventId:'capture:'+cap.id,kind:'PAYMENT.CAPTURE.COMPLETED',amountMinor:actual,currency:cur};
 }
 export async function capturePayPalOrder(c:PayPalCredentials,q:Quote,id:string,token:string,fetcher:typeof fetch=fetch){
  let data=await getPayPalOrder(token,id,fetcher);if(data.id!==id)throw Error('paypal_order_mismatch');purchase(data,q,c.merchant);
