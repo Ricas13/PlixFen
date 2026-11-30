@@ -1,3 +1,4 @@
+import {recordAcceptance} from './terms.ts';
 import {randomUUID,createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 import {pool,withSystem} from './connection.ts';
 import {hashPassword,verifyPassword,validPassword,token,digest} from '../domain/passwords.ts';
@@ -11,10 +12,10 @@ export function checkFormToken(raw:string,now=Date.now(),minAgeMs=3000,maxAgeMs=
  const age=now-Number(t);return age>=minAgeMs&&age<=maxAgeMs;
 }
 const emailOk=(e:string)=>e.length<=254&&/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(e);
-export type RegisterResult='created'|'unavailable'|'invalid';
+export type RegisterResult='created'|'unavailable'|'invalid'|'terms_required';
 // The caller always shows the same neutral message for 'created' and 'unavailable' so that an
 // existing address cannot be discovered; existing identities join through authenticated joinStorefront.
-export async function registerCustomer(sellerId:string,input:{name:string;email:string;password:string}):Promise<RegisterResult>{
+export async function registerCustomer(sellerId:string,input:{name:string;email:string;password:string;acceptTerms?:boolean}):Promise<RegisterResult>{
  const name=input.name.trim(),email=input.email.trim().toLowerCase();
  if(!name||name.length>80||/[\u0000-\u001f<>]/.test(name)||!emailOk(email)||!validPassword(input.password))return 'invalid';
  const hash=await hashPassword(input.password);
@@ -22,6 +23,8 @@ export async function registerCustomer(sellerId:string,input:{name:string;email:
   const s=await c.query("SELECT s.organisation_id,coalesce(r.enabled,false) AS enabled,coalesce(r.daily_cap,100) AS cap FROM sellers s LEFT JOIN storefront_registration r ON (r.organisation_id,r.seller_id)=(s.organisation_id,s.id) WHERE s.id=$1 FOR UPDATE OF s",[sellerId]);
   if(s.rowCount!==1||!s.rows[0].enabled){await c.query('ROLLBACK');return 'unavailable' as const;}
   const org=s.rows[0].organisation_id as string;
+  // When the storefront has terms or a privacy policy, creating an account means agreeing to them (recorded below).
+  const terms=(await c.query('SELECT 1 FROM seller_branding WHERE organisation_id=$1 AND seller_id=$2 AND (terms_url IS NOT NULL OR privacy_url IS NOT NULL)',[org,sellerId])).rowCount;if(terms&&!input.acceptTerms){await c.query('ROLLBACK');return 'terms_required' as const;}
   const recent=await c.query("SELECT count(*)::int AS n FROM registration_events WHERE organisation_id=$1 AND seller_id=$2 AND created_at>now()-interval '24 hours'",[org,sellerId]);
   if(recent.rows[0].n>=s.rows[0].cap){await c.query('ROLLBACK');return 'unavailable' as const;}
   const uid=randomUUID(),cid=randomUUID();
@@ -29,7 +32,7 @@ export async function registerCustomer(sellerId:string,input:{name:string;email:
   if(!made.rowCount){await c.query('ROLLBACK');return 'unavailable' as const;}
   await c.query('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[org,sellerId,cid,email,name]);
   await c.query("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[org,sellerId,uid]);await c.query('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,sellerId,cid,uid]);
-  await c.query('INSERT INTO registration_events(organisation_id,seller_id,user_id) VALUES($1,$2,$3)',[org,sellerId,uid]);
+  await c.query('INSERT INTO registration_events(organisation_id,seller_id,user_id) VALUES($1,$2,$3)',[org,sellerId,uid]);await recordAcceptance(c,org,sellerId,uid,'register');
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'customer.registered',$4)",[org,randomUUID(),uid,JSON.stringify({sellerId})]);
   await c.query('COMMIT');return 'created' as const;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});
@@ -50,19 +53,20 @@ export async function verifyEmail(raw:string){
 }
 export async function isEmailVerified(userId:string){return (await pool.query('SELECT email_verified_at FROM users WHERE id=$1',[userId])).rows[0]?.email_verified_at!=null;}
 export const verificationRequired=()=>process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&Boolean(process.env.SMTP_HOST&&process.env.SMTP_FROM);
-export async function joinStorefront(userId:string,sellerId:string){
+export async function joinStorefront(userId:string,sellerId:string,acceptTerms=false){
  return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
   const u=await c.query('SELECT email FROM users WHERE id=$1',[userId]);if(!u.rowCount)throw Error('forbidden');
   const s=await c.query("SELECT s.organisation_id,coalesce(r.enabled,false) AS enabled,coalesce(r.daily_cap,100) AS cap FROM sellers s LEFT JOIN storefront_registration r ON (r.organisation_id,r.seller_id)=(s.organisation_id,s.id) WHERE s.id=$1 FOR UPDATE OF s",[sellerId]);
   if(s.rowCount!==1||!s.rows[0].enabled)throw Error('registration_unavailable');const org=s.rows[0].organisation_id as string;
   const existing=await c.query('SELECT role FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3',[org,sellerId,userId]);if(existing.rowCount){await c.query('COMMIT');return {joined:false};}
+  if((await c.query('SELECT 1 FROM seller_branding WHERE organisation_id=$1 AND seller_id=$2 AND (terms_url IS NOT NULL OR privacy_url IS NOT NULL)',[org,sellerId])).rowCount&&!acceptTerms)throw Error('terms_required');
   const recent=await c.query("SELECT count(*)::int AS n FROM registration_events WHERE organisation_id=$1 AND seller_id=$2 AND created_at>now()-interval '24 hours'",[org,sellerId]);if(recent.rows[0].n>=s.rows[0].cap)throw Error('registration_unavailable');
   const cid=randomUUID();
   await c.query('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5) ON CONFLICT(organisation_id,seller_id,email) DO NOTHING',[org,sellerId,cid,u.rows[0].email,u.rows[0].email.split('@')[0]]);
   const acct=await c.query('SELECT id FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND email=$3',[org,sellerId,u.rows[0].email]);
   const link=await c.query('SELECT 1 FROM customer_user_links WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[org,sellerId,acct.rows[0].id]);if(link.rowCount)throw Error('registration_unavailable');
   await c.query("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[org,sellerId,userId]);await c.query('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,sellerId,acct.rows[0].id,userId]);
-  await c.query('INSERT INTO registration_events(organisation_id,seller_id,user_id) VALUES($1,$2,$3)',[org,sellerId,userId]);
+  await c.query('INSERT INTO registration_events(organisation_id,seller_id,user_id) VALUES($1,$2,$3)',[org,sellerId,userId]);await recordAcceptance(c,org,sellerId,userId,'join');
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'customer.joined_storefront',$4)",[org,randomUUID(),userId,JSON.stringify({sellerId})]);
   await c.query('COMMIT');return {joined:true};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});

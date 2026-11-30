@@ -30,6 +30,8 @@ export async function attentionItems(a:{organisationId:string;sellerId:string;ro
   const sus=await n("SELECT count(*)::int AS n FROM reseller_agreements WHERE organisation_id=$1 AND status='suspended'",[a.organisationId]);
   add('resellers_paused','info',sus,c=>plural(c,'reseller')+' paused','Their customers keep access but they cannot sell until you resume them.','/resellers');
  }
+ const noTerms=a.role==='admin'?await n("SELECT CASE WHEN EXISTS(SELECT 1 FROM seller_branding WHERE organisation_id=$1 AND seller_id=$2 AND (terms_url IS NOT NULL OR privacy_url IS NOT NULL)) THEN 0 ELSE 1 END AS n"):0;
+ add('terms_missing','info',noTerms,()=>'No terms or privacy policy link','Customers are not asked to agree to anything when they sign up. Add your links under Storefront.','/storefront');
  const noPay=a.role==='admin'?await n("SELECT CASE WHEN EXISTS(SELECT 1 FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND status='verified') THEN 0 ELSE 1 END AS n"):0;
  add('no_payments','info',noPay,()=>'No payment account connected','Connect Stripe or PayPal so customers can pay you.','/payments');
  return rankItems(out);
