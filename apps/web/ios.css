@@ -433,3 +433,6 @@ body:has(.acting-bar) .top{top:44px}@media(max-width:760px){body:has(.acting-bar
 .why-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}.why-list li{display:flex;gap:10px;align-items:flex-start;line-height:1.4}
 .why-dot{flex:none;width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:.75rem;font-weight:800;margin-top:1px}.why-dot.ok{background:color-mix(in srgb,#34c759 28%,transparent);color:#34c759}.why-dot.bad{background:color-mix(in srgb,#ff453a 28%,transparent);color:#ff453a}
 .why-fix{margin-top:14px;padding:11px 13px;border-radius:14px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}.why-fix ul{margin:6px 0 0;padding-left:18px}
+
+/* status pills never wrap; list rows keep the pill on one line */
+.item .pill,.pill[class*="state-"]{white-space:nowrap;flex-shrink:0}
