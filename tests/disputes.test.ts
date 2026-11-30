@@ -10,7 +10,7 @@ test('Stripe dispute events are verified, mapped to a state and read safely',()=
  assert.deepEqual([e.provider,e.externalId,e.paymentId,e.amountMinor,e.currency,e.reason,e.state],['stripe','dp_1','pi_abc',600,'GBP','fraudulent','open']);assert.ok(e.dueBy&&e.dueBy.getTime()>Date.now());
  for(const [status,state] of [['under_review','under_review'],['warning_under_review','under_review'],['won','won'],['lost','lost'],['charge_refunded','closed']] as const){const x=sign(dispute({status},'charge.dispute.closed'));assert.equal(parseStripeDispute(x.raw,x.sig,secret,now)!.state,state,status);}
  const other=sign({...dispute(),type:'charge.refunded'});assert.equal(parseStripeDispute(other.raw,other.sig,secret,now),null,'not a dispute: ignored');
- assert.throws(()=>parseStripeDispute(s.raw,s.sig.replace(/v1=./,'v1=0'),secret,now),/invalid_stripe_signature/,'bad signature');
+ assert.throws(()=>parseStripeDispute(s.raw,s.sig.replace(/v1=(.)/,(_m,c)=>'v1='+(c==='0'?'1':'0')),secret,now),/invalid_stripe_signature/,'bad signature');
  for(const bad of [dispute({livemode:true}),dispute({status:'mystery'}),dispute({amount:0}),dispute({currency:'xxx'}),dispute({payment_intent:'../x'}),dispute({id:'nope'})]){const x=sign(bad);assert.throws(()=>parseStripeDispute(x.raw,x.sig,secret,now),/invalid_dispute_event/);}
  const live=sign(dispute({},'charge.dispute.created',{livemode:true}));assert.throws(()=>parseStripeDispute(live.raw,live.sig,secret,now),/live_payments_disabled/);
 });

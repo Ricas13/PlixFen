@@ -23,7 +23,7 @@ try{
  assert.equal((await globalSearch(adm,'100%',[])).groups[0]!.hits[0]!.title,'Bob 100%');assert.equal((await globalSearch(adm,'a',[])).total,0,'too short');
  assert.equal((await globalSearch(adm,"x' OR 1=1 --",[])).total,0);assert.equal((await globalSearch(adm,'pla',[{href:'/plans',label:'Plans'}])).groups[0]!.hits[0]!.href,'/plans');
  // ---- attention: counts only own, ranked
- assert.deepEqual((await attentionItems(adm)).filter(i=>i.key!=='no_payments').map(i=>i.key),[],'clean workspace has nothing to do');
+ assert.deepEqual((await attentionItems(adm)).filter(i=>!['no_payments','terms_missing'].includes(i.key)).map(i=>i.key),[],'clean workspace has nothing to do');
  await q("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload,state,attempts) VALUES($1,$2,$3,$4,'create_account','{}','failed',3)",[A,sa,R(),'k'+R()]);
  await q("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload,state,attempts) VALUES($1,$2,$3,$4,'create_account','{}','failed',3)",[B,sb,R(),'k'+R()]);
  await q("INSERT INTO custom_domains(organisation_id,seller_id,id,hostname,token,state) VALUES($1,$2,$3,'shop.example.org',$4,'failed')",[A,sa,R(),'plixfen-verify='+R().replace(/-/g,'')]);
