@@ -20,7 +20,7 @@ const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg
  }
  await c.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
  // Tenant role: no access to cross-tenant operational tables; read-only platform identity.
- await c.query('REVOKE ALL ON schema_migrations,password_reset_requests,worker_heartbeats,email_verifications,backup_reports FROM plixfen_runtime');
+ await c.query('REVOKE ALL ON schema_migrations,password_reset_requests,worker_heartbeats,email_verifications,backup_reports,rate_limits,key_fingerprints FROM plixfen_runtime');
  await c.query('GRANT SELECT ON worker_heartbeats TO plixfen_runtime');
  await c.query('REVOKE INSERT,UPDATE,DELETE ON platform_operators FROM plixfen_runtime');
  await c.query('COMMIT');console.log('Database migrated; tenant (RLS) and system roles configured');

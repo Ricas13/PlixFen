@@ -5,6 +5,8 @@ import {queueLifecycleNotices,deliverCustomerEmails} from '../../packages/db/inb
 import {reconcileAllMerchants} from '../../packages/db/reconciliation.ts';
 import {reconcileOpenPayPalContracts} from '../../packages/db/paypal-recurring.ts';
 import {refreshSeerrAccounts,enforceSeerrEntitlements} from '../../packages/db/seerr.ts';
+import {checkKeyFingerprints} from '../../packages/db/key-fingerprint.ts';
+import {prune as pruneRateLimits} from '../../packages/db/rate-limit.ts';
 import {recheckDomains} from '../../packages/db/custom-domains.ts';
 import {generateClosedPlatformStatements} from '../../packages/db/platform-billing.ts';
 import {queuePaymentNotices,processNotifications} from '../../packages/db/notifications.ts';
@@ -18,6 +20,7 @@ import {reconcileSandboxSilo} from '../../packages/db/sandbox-delivery.ts';
 import {finalizeCreditHold} from '../../packages/db/credit-holds.ts';
 import {claimJob,finishJob} from '../../packages/db/jobs.ts';
 await migrate();
+await checkKeyFingerprints();
 let stopping=false;
 process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
 // Isolate optional/auxiliary jobs so one failure never blocks expiry, provisioning or other core steps.
@@ -27,6 +30,7 @@ async function sweep(){
  const acquired=await lock.query('SELECT pg_try_advisory_lock(183761444) AS acquired');if(!acquired.rows[0].acquired)return;
  await pool.query("INSERT INTO worker_heartbeats VALUES('operations',now(),'running') ON CONFLICT(worker_name) DO UPDATE SET last_seen_at=now(),status='running'");
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
+ await guarded('rate-limit-prune',()=>pruneRateLimits());
  await pool.query('DELETE FROM stripe_connect_states WHERE expires_at<=now()');
  await deliverPasswordResets();
  await queuePaymentNotices();await processNotifications();

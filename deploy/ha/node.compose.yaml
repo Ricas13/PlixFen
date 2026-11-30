@@ -1,0 +1,65 @@
+# One PlixFen node (web app + background worker) for multi-server deployments. Run the same file on every server.
+# The database is EXTERNAL and shared: point PGHOST at your highly available PostgreSQL endpoint (see docs/HIGH_AVAILABILITY.md).
+# Every node must use identical AUTH_ENCRYPTION_KEY and MEDIA_ENCRYPTION_KEY (a node with different keys refuses to start).
+#   docker compose -f deploy/ha/node.compose.yaml --env-file deploy/ha/.env.node up -d --build
+services:
+  app:
+    build: ../..
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment: &env
+      HOST: 0.0.0.0
+      PORT: 3000
+      INSTANCE_ID: "${INSTANCE_ID:?Set a unique INSTANCE_ID per node, e.g. node-1}"
+      PGHOST: "${PGHOST:?Set PGHOST to the shared PostgreSQL endpoint}"
+      PGPORT: "${PGPORT:-5432}"
+      PGDATABASE: "${PGDATABASE:-plixfen}"
+      PGUSER: "${PGUSER:-plixfen}"
+      PGPASSWORD: "${PGPASSWORD:?Set PGPASSWORD}"
+      PG_POOL_MAX: "${PG_POOL_MAX:-10}"
+      AUTH_ENCRYPTION_KEY: "${AUTH_ENCRYPTION_KEY:?Same value on every node}"
+      MEDIA_ENCRYPTION_KEY: "${MEDIA_ENCRYPTION_KEY:?Same value on every node}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-1}"
+      DRAIN_SECONDS: "${DRAIN_SECONDS:-10}"
+      METRICS_TOKEN: "${METRICS_TOKEN:-}"
+      BOOTSTRAP_EMAIL: "${BOOTSTRAP_EMAIL:-}"
+      BOOTSTRAP_PASSWORD: "${BOOTSTRAP_PASSWORD:-}"
+      CUSTOM_DOMAIN_TARGET: "${CUSTOM_DOMAIN_TARGET:-}"
+      CUSTOM_DOMAIN_IPS: "${CUSTOM_DOMAIN_IPS:-}"
+      TLS_ASK_TOKEN: "${TLS_ASK_TOKEN:-}"
+      MEDIA_ALLOWED_ORIGINS: "${MEDIA_ALLOWED_ORIGINS:-}"
+      ENABLE_STRIPE_TEST_CHECKOUT: "${ENABLE_STRIPE_TEST_CHECKOUT:-false}"
+      ENABLE_PAYPAL_SANDBOX: "${ENABLE_PAYPAL_SANDBOX:-false}"
+      STRIPE_TEST_SECRET_KEY: "${STRIPE_TEST_SECRET_KEY:-}"
+      STRIPE_TEST_WEBHOOK_SECRET: "${STRIPE_TEST_WEBHOOK_SECRET:-}"
+      STRIPE_TEST_CONNECT_CLIENT_ID: "${STRIPE_TEST_CONNECT_CLIENT_ID:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+    ports:
+      # Reachable only from your load balancer / private network. Never publish this port to the internet.
+      - "${NODE_BIND:-127.0.0.1}:${NODE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+  worker:
+    build: ../..
+    init: true
+    restart: unless-stopped
+    command: ["npm","run","worker"]
+    # Several workers may run at once: one takes a database lock for each sweep, the others wait and take over if it fails.
+    environment: *env
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
