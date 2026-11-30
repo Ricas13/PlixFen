@@ -1,0 +1,60 @@
+# Prometheus alert rules for PlixFen. Scrape every node's /metrics (Authorization: Bearer <METRICS_TOKEN>) as job "plixfen", and probe
+# /health from OUTSIDE your network with the blackbox exporter as job "plixfen-health": that external probe is what tells you when
+# everything is down (the built-in alerts need the platform running to deliver themselves).
+groups:
+- name: plixfen-availability
+  rules:
+  - alert: PlixFenDown
+    expr: probe_success{job="plixfen-health"} == 0
+    for: 2m
+    labels: {severity: critical}
+    annotations: {summary: "PlixFen is not answering /health from outside", runbook: "docs/RUNBOOKS.md#platform-down"}
+  - alert: PlixFenNodeDown
+    expr: up{job="plixfen"} == 0
+    for: 3m
+    labels: {severity: warning}
+    annotations: {summary: "A PlixFen node is not being scraped", runbook: "docs/RUNBOOKS.md#a-node-is-down"}
+  - alert: PlixFenCertificateExpiring
+    expr: probe_ssl_earliest_cert_expiry{job="plixfen-health"} - time() < 14 * 86400
+    for: 1h
+    labels: {severity: warning}
+    annotations: {summary: "TLS certificate expires in under 14 days", runbook: "docs/RUNBOOKS.md#certificate-expiring"}
+- name: plixfen-platform
+  rules:
+  - alert: PlixFenWorkerStale
+    expr: absent(plixfen_worker_heartbeat_age_seconds) or plixfen_worker_heartbeat_age_seconds > 300
+    for: 5m
+    labels: {severity: critical}
+    annotations: {summary: "Background worker stopped", runbook: "docs/RUNBOOKS.md#worker-stale"}
+  - alert: PlixFenBackupFailed
+    expr: plixfen_backup_last_run_ok == 0
+    labels: {severity: critical}
+    annotations: {summary: "Last backup failed", runbook: "docs/RUNBOOKS.md#backups"}
+  - alert: PlixFenBackupStale
+    expr: absent(plixfen_backup_last_success_age_seconds) or plixfen_backup_last_success_age_seconds > 108000
+    labels: {severity: warning}
+    annotations: {summary: "No good backup in 30 hours", runbook: "docs/RUNBOOKS.md#backups"}
+  - alert: PlixFenFailedJobs
+    expr: plixfen_provider_jobs{state="failed"} > 0
+    for: 15m
+    labels: {severity: warning}
+    annotations: {summary: "Provisioning jobs failed", runbook: "docs/RUNBOOKS.md#failed-jobs"}
+  - alert: PlixFenReconciliationFindings
+    expr: plixfen_reconciliation_open_findings > 0
+    for: 24h
+    labels: {severity: warning}
+    annotations: {summary: "Payment differences open for a day", runbook: "docs/RUNBOOKS.md#payment-differences"}
+  - alert: PlixFenReconciliationStale
+    expr: plixfen_reconciliation_last_success_age_seconds > 172800
+    labels: {severity: warning}
+    annotations: {summary: "Reconciliation has not completed for 2 days", runbook: "docs/RUNBOOKS.md#payment-differences"}
+  - alert: PlixFenNotificationsStuck
+    expr: plixfen_notification_outbox{state="needs_review"} > 0
+    for: 30m
+    labels: {severity: warning}
+    annotations: {summary: "Notifications need review", runbook: "docs/RUNBOOKS.md#notifications-stuck"}
+  - alert: PlixFenBuiltInCritical
+    expr: plixfen_alerts_open{severity="critical"} > 0
+    for: 5m
+    labels: {severity: critical}
+    annotations: {summary: "The platform reports an open critical alert", runbook: "docs/RUNBOOKS.md"}

@@ -1,0 +1,22 @@
+# Example Alertmanager routing: critical alerts page someone, warnings go to a channel. Fill in your receivers.
+route:
+  receiver: ops-channel
+  group_by: [alertname]
+  group_wait: 30s
+  repeat_interval: 4h
+  routes:
+  - matchers: ['severity="critical"']
+    receiver: on-call
+    repeat_interval: 30m
+receivers:
+- name: on-call
+  webhook_configs:
+  - url: https://events.pagerduty.com/integration/REPLACE_ME/enqueue   # or Opsgenie / any pager that accepts a webhook
+    send_resolved: true
+- name: ops-channel
+  email_configs:
+  - to: ops@example.com
+    from: alerts@example.com
+    smarthost: smtp.example.com:587
+    auth_username: alerts@example.com
+    auth_password: REPLACE_ME

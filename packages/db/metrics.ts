@@ -16,5 +16,6 @@ export async function renderMetrics(){
  const bk=await pool.query("SELECT extract(epoch FROM now()-max(finished_at) FILTER (WHERE ok)) AS age,(SELECT ok FROM backup_reports ORDER BY finished_at DESC LIMIT 1) AS last_ok FROM backup_reports");
  gauge('plixfen_backup_last_success_age_seconds','Seconds since the last verified offsite backup (absent when none reported)',bk.rows[0]?.age==null?[]:[{value:Math.round(Number(bk.rows[0].age))}]);
  gauge('plixfen_backup_last_run_ok','1 when the most recent backup run succeeded, 0 when it failed (absent when none reported)',bk.rows[0]?.last_ok==null?[]:[{value:bk.rows[0].last_ok?1:0}]);
+ const al=await pool.query("SELECT severity,count(*)::int AS n FROM ops_alerts WHERE state IN ('open','acknowledged') GROUP BY severity");gauge('plixfen_alerts_open','Open built-in alerts by severity',al.rows.map(r=>({labels:{severity:r.severity},value:Number(r.n)})));
  return lines.join('\n')+'\n';
 }

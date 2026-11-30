@@ -51,10 +51,13 @@ export async function sellerGrowth(org:string,seller:string,range:GrowthRange,pr
  const bs=buckets(range);const ends=bs.map(b=>b.end),starts=bs.map(b=>b.start);const first=starts[0]!;
  const lab=bs.map(b=>b.label);const fill=(m:Map<number,number>):GrowthSeries=>bs.map((b,i)=>({label:b.label,value:m.get(i+1)??0}));
  const toMap=(rows:any[],k='n')=>new Map<number,number>(rows.map(r=>[Number(r.i),Number(r[k])]));
- // End-of-period snapshots (counts as at each bucket's end, so they only grow with real activity).
- const cust=await pool.query("SELECT b.i,count(c.id)::int AS n FROM unnest($3::timestamptz[]) WITH ORDINALITY b(e,i) JOIN customer_accounts c ON c.organisation_id=$1 AND c.seller_id=$2 AND c.created_at<least(b.e,now()) GROUP BY b.i",[org,seller,ends]);
- // Distinct active paid subscriptions per snapshot; streams come from the plan the subscription is on.
- const live=await pool.query("SELECT i,count(DISTINCT customer_id)::int AS n,coalesce(sum(streams),0)::int AS streams FROM (SELECT DISTINCT b.i,s.id,s.customer_id,v.streams FROM unnest($3::timestamptz[]) WITH ORDINALITY b(e,i) JOIN paid_value_intervals p ON p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at<least(b.e,now()) AND p.ends_at>least(b.e,now())-interval '1 second' JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(p.organisation_id,p.seller_id,p.subscription_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id)) t GROUP BY i",[org,seller,ends]);
+ // End-of-period snapshots, all buckets in one pass over the data (a naive bucket-by-row join expands to buckets x active rows and spills to disk).
+ const snap=bs.map(b=>b.end.getTime()>Date.now()?new Date():b.end);
+ const ph=(i:number)=>'$'+(i+3)+'::timestamptz';
+ const cust=await pool.query('SELECT '+snap.map((_,i)=>'count(*) FILTER (WHERE created_at<'+ph(i)+')::int AS c'+i).join(',')+' FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND created_at<'+ph(snap.length-1),[org,seller,...snap]);
+ // Each subscription's paid periods are merged into one multirange, so overlapping renewals count once; a bucket is "paying" if its instant is inside.
+ const live=await pool.query('SELECT '+snap.map((_,i)=>'count(DISTINCT s.customer_id) FILTER (WHERE m.r @> '+ph(i)+')::int AS n'+i+',coalesce(sum(v.streams) FILTER (WHERE m.r @> '+ph(i)+'),0)::int AS st'+i).join(',')+' FROM (SELECT p.subscription_id,range_agg(tstzrange(p.starts_at,p.ends_at,\'[)\')) AS r FROM paid_value_intervals p WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.ends_at>$3::timestamptz GROUP BY p.subscription_id) m JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=($1,$2,m.subscription_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id)',[org,seller,...snap]);
+ const row=(r:any,prefix:string)=>new Map<number,number>(bs.map((_,i)=>[i+1,Number(r?.[prefix+i]??0)]));
  // Plan sales = paid periods that started in each bucket; top plans over the whole range.
  const sales=await pool.query("SELECT b.i,count(p.id)::int AS n FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN paid_value_intervals p ON p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at>=b.s AND p.starts_at<b.e GROUP BY b.i",[org,seller,starts,ends]);
  const top=await pool.query("SELECT v.name,count(p.id)::int AS sales FROM paid_value_intervals p JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(p.organisation_id,p.seller_id,p.subscription_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at>=$3 GROUP BY v.name ORDER BY 2 DESC,1 LIMIT 5",[org,seller,first]);
@@ -70,7 +73,7 @@ export async function sellerGrowth(org:string,seller:string,range:GrowthRange,pr
  const wholesaleOut=await money("SELECT b.i,coalesce(sum(f.price_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN reseller_funding_purchases f ON f.organisation_id=$1 AND f.seller_id=$2 AND f.state='settled' AND f.currency=$5 AND f.settled_at>=b.s AND f.settled_at<b.e GROUP BY b.i");
  const revenueM=new Map<number,number>(),profitM=new Map<number,number>();
  bs.forEach((_,k)=>{const i=k+1,inc=(received.get(i)??0)+(wholesaleIn.get(i)??0);revenueM.set(i,inc);profitM.set(i,inc-(refunded.get(i)??0)-(wholesaleOut.get(i)??0));});
- const customers=fill(toMap(cust.rows)),paying=fill(toMap(live.rows)),streams=fill(toMap(live.rows,'streams')),salesS=fill(toMap(sales.rows)),profit=fill(profitM),revenue=fill(revenueM);
+ const customers=fill(row(cust.rows[0],'c')),paying=fill(row(live.rows[0],'n')),streams=fill(row(live.rows[0],'st')),salesS=fill(toMap(sales.rows)),profit=fill(profitM),revenue=fill(revenueM);
  const sum=(a:GrowthSeries)=>a.reduce((x,p)=>x+p.value,0);const lastOf=(a:GrowthSeries)=>a.at(-1)?.value??0;
  return {range,currency,customers,paying,streams,sales:salesS,profit,revenue,topPlans:top.rows.map(r=>({name:String(r.name),sales:Number(r.sales)})),totals:{customers:lastOf(customers),paying:lastOf(paying),streams:lastOf(streams),sales:sum(salesS),profit:sum(profit),revenue:sum(revenue)}};
 }

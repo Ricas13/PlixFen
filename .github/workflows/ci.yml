@@ -26,6 +26,8 @@ jobs:
           docker compose -f compose.yaml -f compose.domains.yaml config -q
           INSTANCE_ID=n1 PGHOST=db PGPASSWORD=x AUTH_ENCRYPTION_KEY=a MEDIA_ENCRYPTION_KEY=b docker compose -f deploy/ha/node.compose.yaml config -q
           docker run --rm -v "$PWD/deploy/ha/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy:2.9 haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/m:ro" prom/prometheus:latest check rules /m/prometheus-alerts.yml
+          bash -n scripts/upgrade.sh
   docker:
     runs-on: ubuntu-latest
     env:
@@ -72,6 +74,8 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/growth-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/currency-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/seller-smtp-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/ops-alerts-db-smoke.ts
+          docker compose exec -T -e LOAD_SCALE=0.1 app node --experimental-strip-types tests/load/load-test.ts --enforce
           docker compose exec -T app node tests/ha-smoke.mjs
           docker compose exec -T app node --experimental-strip-types tests/analytics-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts

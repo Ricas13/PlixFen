@@ -36,6 +36,10 @@ nginx: `proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; proxy_set
 
 ## 3. Health, metrics and alerting
 
+> What to do when something breaks (alert runbooks, recovery targets, drills, disaster procedures) is in **docs/RUNBOOKS.md**. Ready-made Prometheus rules, an Alertmanager example and an external probe config are in `deploy/monitoring/`.
+
+Built-in alerting (no extra software): set `ALERT_WEBHOOK_URL` (https) and/or `ALERT_EMAIL_TO` (uses the platform SMTP). Options: `ALERT_WARNING_AFTER_MIN` (10), `ALERT_REPEAT_HOURS` (6), `ALERT_REQUIRE_BACKUPS=true`, `ALERTS_ENABLED=false` to turn it off. Open alerts show on **Platform** for operators and as `plixfen_alerts_open` in `/metrics`.
+
 - `/health` (liveness), `/ready` (worker heartbeat).
 - `/metrics` (Prometheus text) is **disabled unless `METRICS_TOKEN` (>= 24 chars) is set**; scrape with `Authorization: Bearer <token>`. It exposes only cross-tenant aggregates.
 - Logs are plain console lines from `docker compose logs`; ship them with your Docker logging driver. Secrets and customer data are not logged.
@@ -71,6 +75,8 @@ Failed provider jobs and notification problems are also listed (with audited ret
 The app stops accepting connections on `SIGTERM`/`SIGINT`, lets in-flight requests finish (20 s cap) and closes the pool. The worker finishes the current sweep before exiting. Use `docker compose stop` (default 10 s grace; raise `stop_grace_period` to 30 s for busy installs).
 
 ## 5. Upgrade and rollback
+
+Use `bash scripts/upgrade.sh <tag-or-commit>` (verified backup, deploy, health check, automatic code rollback when no migration ran). The manual steps below are what it automates.
 
 Migrations are forward-only, transactional and run under an advisory lock, so concurrent starts are safe. **Never delete the PostgreSQL volume to upgrade.**
 
