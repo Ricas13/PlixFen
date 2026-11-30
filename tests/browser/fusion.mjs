@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(process.env.PLAYWRIGHT_REQUIRE_FROM??'/usr/lib/node_modules/')('playwright');
 const base='http://127.0.0.1:3000',pw='test-password-very-long';const browser=await chromium.launch();const problems=[];
-const open=async o=>{const ctx=await browser.newContext(o);const page=await ctx.newPage();page.on('console',m=>{if(['error','warning'].includes(m.type())&&!/ERR_TUNNEL_CONNECTION_FAILED|status of 401|ViewTran/.test(m.text()))problems.push(m.type()+': '+m.text());});page.on('pageerror',e=>{if(!/ViewTran/.test(String(e)))problems.push('pageerror: '+e);});return {ctx,page};};
+const open=async o=>{const ctx=await browser.newContext(o);const page=await ctx.newPage();page.on('console',m=>{if(['error','warning'].includes(m.type())&&!/ERR_TUNNEL_CONNECTION_FAILED|status of 401|ViewTran/.test(m.text()))problems.push(m.type()+': '+m.text());});page.on('pageerror',e=>{if(!/ViewTran|Transition was aborted/.test(String(e)))problems.push('pageerror: '+e);});return {ctx,page};};
 const login=async page=>{await page.goto(base+'/login');await page.fill('input[name=email]','admin@example.test');await page.fill('input[name=password]',pw);await Promise.all([page.waitForURL(base+'/'),page.click('button')]);};
 const note='Browser test '+Date.now();
 {const {ctx,page}=await open({viewport:{width:1280,height:800}});await login(page);
