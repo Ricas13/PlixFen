@@ -32,6 +32,8 @@ export async function eraseCustomer(a:{organisationId:string;sellerId:string;cus
    await tryStep(c,'act','UPDATE portal_activity SET address=NULL,user_agent=NULL WHERE user_id=$1 AND organisation_id=$2',[u,a.organisationId]);
    await tryStep(c,'terms','DELETE FROM terms_acceptances WHERE user_id=$1 AND organisation_id=$2 AND seller_id=$3',[u,a.organisationId,a.sellerId]);
   }
+  // The one-time media-account credential (encrypted) is no longer needed once access ends.
+  await tryStep(c,'creds',"UPDATE sandbox_assignments SET password_box=NULL WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id IN (SELECT id FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3)",[a.organisationId,a.sellerId,a.customerId]);
   // 4. The customer record and everything addressed to them.
   await c.query('DELETE FROM account_invitations WHERE organisation_id=$1 AND seller_id=$2 AND (customer_id=$3 OR lower(email)=lower($4))',[a.organisationId,a.sellerId,a.customerId,cust.rows[0].email]);
   await tryStep(c,'inbox','DELETE FROM inbox_notifications WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[a.organisationId,a.sellerId,a.customerId]);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canImpersonate,blockedWhileImpersonating,type Actor,type Target} from '../packages/domain/impersonation.ts';
+import {canImpersonate,blockedWhileImpersonating,blockedGetWhileImpersonating,type Actor,type Target} from '../packages/domain/impersonation.ts';
 const O1='org-1',O2='org-2';
 const actor=(role:Actor['role'],over:Partial<Actor>={}):Actor=>({userId:'actor',role,organisationId:O1,sellerId:role==='admin'?'s-admin':role==='reseller'?'s-res':'s-admin',platformOperator:false,impersonating:false,...over});
 const target=(role:Target['role'],over:Partial<Target>={}):Target=>({userId:'target',role,organisationId:O1,sellerId:role==='reseller'?'s-res':'s-admin',sellerKind:role==='reseller'?'reseller':'admin',isOperator:false,erased:false,...over});
@@ -31,7 +31,11 @@ test('customers never impersonate; nobody acts as themselves, an erased account 
  assert.equal(canImpersonate({...op,impersonating:true},target('customer')),false,'already impersonating');assert.equal(canImpersonate({...a,impersonating:true},target('customer')),false);
 });
 test('sensitive account actions are blocked while impersonating, ordinary ones are not',()=>{
- for(const p of ['/security/password','/security/setup','/security/disable','/account/delete','/terms/accept','/checkout/test','/recurring/cancel','/changes/schedule','/credentials/reveal','/payments/connect','/payments/paypal','/funding/purchase','/switch','/impersonate/start'])assert.equal(blockedWhileImpersonating('POST',p),true,p);
- for(const p of ['/plans','/customers','/inbox/read','/profile/name','/logout'])assert.equal(blockedWhileImpersonating('POST',p),false,p);
+ for(const p of ['/security/password','/security/setup','/security/disable','/account/delete','/terms/accept','/checkout/test','/recurring/cancel','/changes/schedule','/credentials/reveal','/payments/connect','/payments/paypal','/payments/refund','/funding/purchase','/switch','/impersonate/start','/invite','/join','/trials/start','/customers/erase','/resellers','/resellers/grant','/notifications/save','/notifications/test','/email/save','/email/enable','/domains/add','/storefront/terms','/storefront/branding','/grants/add','/repairs/assign','/import/confirm','/promotions/create','/refund-cases/resolve','/onboarding/skip'])assert.equal(blockedWhileImpersonating('POST',p),true,p);
+ for(const p of ['/plans','/plans/publish','/customers','/inbox/read','/profile/name','/logout','/streams/action','/servers/refresh','/settings/currency'])assert.equal(blockedWhileImpersonating('POST',p),false,p);
  assert.equal(blockedWhileImpersonating('GET','/security/password'),false,'viewing is fine');
+});
+test('bulk personal-data downloads are refused while impersonating',()=>{
+ for(const p of ['/exports/customers','/exports/transactions','/account/export.json'])assert.equal(blockedGetWhileImpersonating(p),true,p);
+ for(const p of ['/exports','/customers','/audit','/payments'])assert.equal(blockedGetWhileImpersonating(p),false,p);
 });

@@ -63,6 +63,8 @@ try{
  assert.equal((await q('SELECT email FROM users WHERE id=$1',[other])).rows[0].email,'joiner@t.test');assert.equal((await q('SELECT count(*)::int AS n FROM memberships WHERE user_id=$1 AND organisation_id=$2',[other,B.org])).rows[0].n,1);
  // admin-erased customer with no sign-in (e.g. imported)
  const imported=await A.extraCustomer('imported@t.test','Imported');const r3=await eraseCustomer({organisationId:A.org,sellerId:A.seller,customerId:imported,actorUserId:A.admin,by:'admin'});assert.deepEqual([r3.userAnonymised,r3.subscriptionsEnded],[false,0]);assert.match((await q('SELECT email FROM customer_accounts WHERE id=$1',[imported])).rows[0].email,/@deleted\.invalid$/);
+ // the one-time provider credential is wiped too
+ const sa=(await q('SELECT count(*)::int AS n FROM sandbox_assignments WHERE organisation_id=$1 AND password_box IS NOT NULL AND subscription_id=$2',[A.org,subId])).rows[0].n;assert.equal(sa,0,'no provider credential left for the erased customer');
  console.log('Terms acceptance (register, join, new versions) and customer erasure verified');
 }finally{
  const soft=async(sql:string,a:unknown[])=>{try{await q(sql,a);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};

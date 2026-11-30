@@ -132,3 +132,19 @@ Security model: a custom domain serves only that seller's storefront and its cus
 are ignored there; `/platform`, `/metrics`, `/webhooks` and `/internal` do not exist on it and other sellers' shops return 404. Session cookies
 are host-only, so a customer signs in separately on each domain. Stripe and PayPal webhooks, and provider webhook registrations, always use the platform
 `PUBLIC_ORIGIN`. Removing a domain, or DNS no longer matching for three consecutive checks, stops it being served (and stops certificate issuance).
+
+
+## Go-live checklist (what to set before real customers)
+
+The platform page shows these as live checks ("Is this installation set up safely?"). The same list, in the order to do it:
+
+1. **Hardened stack:** run with `compose.yaml` + `compose.secure.yaml` so a separate database role enforces tenant isolation (row-level security).
+2. **https only:** serve over https, set `COOKIE_SECURE=true` and `PUBLIC_ORIGIN=https://your.address`.
+3. **Keys:** `AUTH_ENCRYPTION_KEY` and `MEDIA_ENCRYPTION_KEY`, each 64 hex characters from a random source. Keep an offline copy: losing a key makes the data it protects unreadable.
+4. **Staff sign-in:** `REQUIRE_PRIVILEGED_MFA=true`, and have every administrator and reseller enrol an authenticator app.
+5. **Email:** `SMTP_HOST`, `SMTP_FROM` (and `SMTP_USER` / `SMTP_PASSWORD`) so resets, activations and alerts can be sent. Optionally `ENABLE_PASSWORD_RESET=true`.
+6. **Alerts and backups:** `ALERT_WEBHOOK_URL` and/or `ALERT_EMAIL_TO`; schedule `scripts/backup-offsite.sh`, then set `ALERT_REQUIRE_BACKUPS=true`. Do a restore drill (below) before relying on it.
+7. **After the first sign-in:** remove `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD`; set `METRICS_TOKEN`; make sure `LOG_ERROR_DETAIL` is off.
+8. **Receiving money:** payments are accepted first and unusual ones appear under Payments > "Payments to check". Someone should look at that list (and at Needs attention) daily. Live card payments are not enabled in this version.
+9. **Customers' consent and privacy:** add your terms and privacy links under Storefront; know that "Delete my account" erases personal details but keeps payment records, and that a media server keeps the copy of the email it was given (disable or remove the account there).
+10. **Support access:** "Act as someone" is audited in the audit log of the organisation acted in. Review those entries periodically.
