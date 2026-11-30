@@ -42,7 +42,7 @@ try{
  assert.match((await collect(r,'wholesale',{})).out,/,bought,credits,10,5,GBP/);assert.match((await collect(a,'wholesale',{})).out,/,sold,credits,10,5,GBP/);
  // Roles: resellers cannot export activity or audit; unknown datasets fail; customers have no staff exports.
  await assert.rejects(collect(r,'activity',{}),/dataset_not_found/);await assert.rejects(collect(r,'audit',{}),/dataset_not_found/);await assert.rejects(collect(a,'nope',{}),/dataset_not_found/);
- await assert.rejects(runExport({...a,userId:cust} as any,'customers',{},'csv',{write:async()=>{}}),/forbidden/);assert.deepEqual(datasetsFor('reseller').map(d=>d.key),['transactions','customers','subscriptions','disputes','wholesale']);assert.equal(datasetsFor('admin').length,datasets.length);
+ await assert.rejects(runExport({...a,userId:cust} as any,'customers',{},'csv',{write:async()=>{}}),/forbidden/);assert.deepEqual(datasetsFor('reseller').map(d=>d.key),['transactions','customers','subscriptions','payment_repairs','disputes','wholesale']);assert.equal(datasetsFor('admin').length,datasets.length);
  assert.equal((await collect(a,'activity',{})).n,1);assert.ok((await collect(a,'audit',{})).n>=1);
  // Every export is audited with counts and range but no data.
  const audit=(await q("SELECT metadata FROM audit_events WHERE organisation_id=$1 AND action='export.created' ORDER BY created_at",[A])).rows.map(x=>x.metadata);assert.ok(audit.some(x=>x.dataset==='customers'&&x.rows===2500&&x.format==='csv'));assert.ok(!JSON.stringify(audit).includes('c1@x.test'));

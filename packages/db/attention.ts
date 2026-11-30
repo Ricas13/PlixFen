@@ -8,6 +8,8 @@ export async function attentionItems(a:{organisationId:string;sellerId:string;ro
  add('failed_jobs','critical',jobs,c=>plural(c,'account setup')+' failed','The media server did not accept a customer account change. Retry it or check the server.',a.role==='admin'?'/operations':'/customers');
  const stuck=await n("SELECT count(*)::int AS n FROM provider_jobs WHERE organisation_id=$1 AND seller_id=$2 AND state='queued' AND available_at<now()-interval '15 minutes'");
  add('stuck_jobs','warning',stuck,c=>plural(c,'change')+' waiting too long','Queued changes are not being picked up. The background worker may be stopped.',a.role==='admin'?'/operations':'/customers');
+ const repair=await n("SELECT count(*)::int AS n FROM payment_exceptions WHERE organisation_id=$1 AND seller_id=$2 AND state='open'");
+ add('payment_repairs','warning',repair,c=>plural(c,'payment')+' to check','These payments were accepted so customers were not kept waiting, but something looked unusual (amount, timing or no matching customer). Review them under Payments.','/payments');
  const disputes=await n("SELECT count(*)::int AS n FROM payment_disputes WHERE organisation_id=$1 AND seller_id=$2 AND state IN ('open','under_review')");
  add('disputes','critical',disputes,c=>plural(c,'payment dispute')+' open','A customer disputed a payment with their bank. Respond with evidence in Stripe or PayPal before the deadline, or the money is lost.','/payments');
  const refunds=await n("SELECT count(*)::int AS n FROM retail_refund_requests WHERE organisation_id=$1 AND seller_id=$2 AND state='needs_review'");

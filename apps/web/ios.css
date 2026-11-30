@@ -416,3 +416,5 @@ body:has(.orbs)::before{display:none}
 /* Charts: white and amber on black */
 :root:not([data-theme=light]) .viz-section{--series-1:#f2f2f4;--series-2:#e8912d}
 :root:not([data-theme=light]) .coach-shade{background:rgba(0,0,0,.62)}
+.confirm-pop.wide{min-width:min(360px,calc(100vw - 48px))}
+.item.repair{align-items:flex-start;flex-wrap:wrap;gap:10px 16px}.item.repair>div:first-child{flex:1 1 320px;min-width:0}.item.repair p{margin:2px 0}.repair-actions{display:flex;gap:8px;flex-wrap:wrap}

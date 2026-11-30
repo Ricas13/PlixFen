@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 import {hashPassword} from '../packages/domain/passwords.ts';
+import {randomUUID as R2} from 'node:crypto';
 import {mkTenant} from './support/tenant.ts';
 // Workflow gaps over HTTP with real sessions: manual / free access, chargebacks, customer import, terms and account deletion. Server on :3000.
 await migrate();
@@ -76,9 +77,25 @@ try{
  r=await call('POST','/customers/erase',admin,{customer:ghost});assert.equal(r.status,303);assert.match((await q('SELECT email FROM customer_accounts WHERE id=$1',[ghost])).rows[0].email,/@deleted\.invalid$/);
  await q('UPDATE web_sessions SET stepped_up_at=NULL WHERE token_hash=$1',[admin.th]);const ghost2=await A.extraCustomer('ghost2@x.test','Ghost2');r=await call('POST','/customers/erase',admin,{customer:ghost2});assert.equal(r.status,200,'erasure needs confirmation');assert.equal((await q('SELECT email FROM customer_accounts WHERE id=$1',[ghost2])).rows[0].email,'ghost2@x.test');
  assert.equal((await call('POST','/customers/erase',adminB,{customer:ghost2})).status,303,'another tenant: customer_not_found, nothing changes');assert.equal((await q('SELECT email FROM customer_accounts WHERE id=$1',[ghost2])).rows[0].email,'ghost2@x.test');
- console.log('Workflow web checks passed: manual access, chargebacks, customer import, terms, account deletion');
+
+ // ================= 5. Payments accepted first, repaired by hand
+ const mer=R2(),ex1=R2(),ex2=R2(),ex3=R2();await q("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'stripe',$4,true,'verified')",[A.org,A.seller,mer,'acct_'+R2().replaceAll('-','').slice(0,14)]);
+ for(const [id,kind,pi,amt] of [[ex1,'unmatched','pi_lost_one',600],[ex2,'amount_differs','pi_short',450],[ex3,'unmatched','pi_lost_two',900]] as const)await q("INSERT INTO payment_exceptions(organisation_id,seller_id,id,merchant_id,provider,external_payment_id,kind,amount_minor,expected_minor,currency,detail) VALUES($1,$2,$3,$4,'stripe',$5,$6,$7,600,'GBP',$8)",[A.org,A.seller,id,mer,pi,kind,amt,'<b>odd</b> payment']);
+ page=await (await call('GET','/payments',admin)).text();assert.ok(page.includes('Payments to check')&&page.includes('Payment not matched to a customer')&&page.includes('Different amount'),'repair list shown');assert.ok(!page.includes('<b>odd</b>'),'detail is escaped');
+ page=await (await call('GET','/attention',admin)).text();assert.ok(page.includes('3 payments to check'),'attention queue counts them');
+ const cust2=await A.extraCustomer('assign@x.test','Assign Me');
+ r=await call('POST','/repairs/assign',admin,{id:ex1,customer:cust2,plan,days:'30'});assert.equal(r.status,303,'assigned');const done=(await q('SELECT state,customer_id,subscription_id FROM payment_exceptions WHERE id=$1',[ex1])).rows[0];assert.equal(done.state,'resolved');assert.equal(done.customer_id,cust2);assert.ok(done.subscription_id);
+ const mg=(await q("SELECT amount_minor,currency,method,note FROM manual_grants WHERE organisation_id=$1 AND customer_id=$2",[A.org,cust2])).rows[0];assert.deepEqual([mg.amount_minor,mg.currency,mg.method],['600','GBP','other']);assert.ok(mg.note.includes('pi_lost_one'),'the processor reference is kept on the entry');
+ r=await call('POST','/repairs/assign',admin,{id:ex1,customer:cust2,plan,days:'30'});assert.equal(r.status,400,'cannot assign the same payment twice');
+ r=await call('POST','/repairs/assign',admin,{id:ex2,customer:cust2,plan,days:'30'});assert.equal(r.status,400,'only unmatched payments can be assigned');
+ r=await call('POST','/repairs/resolve',admin,{id:ex2,note:'Topped up by hand'});assert.equal(r.status,303);assert.deepEqual((await q('SELECT state,resolution FROM payment_exceptions WHERE id=$1',[ex2])).rows[0],{state:'resolved',resolution:'Topped up by hand'});
+ const cu2=R2();await q('INSERT INTO users(id,email) VALUES($1,$2)',[cu2,cu2+'@w.test']);await q("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[A.org,A.seller,cu2]);const cust2s=await session(A.org,A.seller,cu2);
+ assert.equal((await call('POST','/repairs/resolve',cust2s,{id:ex3,note:'x'})).status,403,'customers cannot');assert.equal((await call('POST','/repairs/resolve',adminB,{id:ex3,note:'x'})).status,400,'another tenant cannot');assert.equal((await q('SELECT state FROM payment_exceptions WHERE id=$1',[ex3])).rows[0].state,'open');
+ assert.equal((await call('GET','/exports/payment_repairs',admin)).status,200);
+ page=await (await call('GET','/shop/payment-return',null)).text();assert.ok(page.includes('Thank you')&&!page.includes('does not confirm'),'friendly return page');
+ console.log('Workflow web checks passed: manual access, chargebacks, customer import, terms, account deletion, payment repairs');
 }finally{
  const soft=async(sql:string,a:unknown[])=>{try{await q(sql,a);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};
- for(const t of [A,B]){await soft('DELETE FROM web_sessions WHERE organisation_id=$1',[t.org]);for(const tb of ['terms_acceptances','storefront_registration','seller_branding','registration_events'])await soft('DELETE FROM '+tb+' WHERE organisation_id=$1',[t.org]);await t.cleanup();}
+ for(const t of [A,B]){await soft('DELETE FROM web_sessions WHERE organisation_id=$1',[t.org]);await soft('DELETE FROM memberships WHERE organisation_id=$1 AND user_id IN (SELECT id FROM users WHERE email LIKE $2)',[t.org,'%@w.test']);for(const tb of ['terms_acceptances','storefront_registration','seller_branding','registration_events'])await soft('DELETE FROM '+tb+' WHERE organisation_id=$1',[t.org]);await t.cleanup();}
  await pool.end();
 }

@@ -55,10 +55,11 @@ try{
  const timestamp=Math.floor(Date.now()/1000);
  const event={id:'evt_'+quote.id.replaceAll('-',''),type:'checkout.session.completed',account:quote.account,livemode:false,data:{object:{id:session.id,mode:'payment',livemode:false,payment_status:'paid',payment_intent:'pi_'+quote.id.replaceAll('-',''),amount_total:600,currency:'gbp',metadata:{plixfen_checkout:quote.id}}}};
  const signed=(v:unknown)=>{const raw=Buffer.from(JSON.stringify(v));return {raw,signature:'t='+timestamp+',v1='+createHmac('sha256',secret).update(timestamp+'.').update(raw).digest('hex')};};
- const bad=signed({...event,data:{object:{...event.data.object,amount_total:700}}});await assert.rejects(settleStripeTestWebhook(bad.raw,bad.signature,secret,timestamp),/settlement_mismatch/);
  const valid=signed(event),paid=await settleStripeTestWebhook(valid.raw,valid.signature,secret,timestamp);assert.equal(paid.status,'settled');if(paid.status!=='settled')throw Error('missing subscription');const subscription=paid.subscriptionId;
  assert.equal((await settleStripeTestWebhook(valid.raw,valid.signature,secret,timestamp)).status,'duplicate');
  const payments=await q('SELECT count(*) FROM payment_transactions WHERE organisation_id=$1',[org]);assert.equal(payments.rows[0].count,'1');
+ // A second, different payment for the same checkout is accepted into the repair list, not rejected and not given a second plan (see payment-exceptions-db-smoke for the full set).
+ const dbl=signed({...event,id:'evt_double_'+quote.id.replaceAll('-',''),data:{object:{...event.data.object,payment_intent:'pi_double_'+quote.id.replaceAll('-','')}}});assert.equal((await settleStripeTestWebhook(dbl.raw,dbl.signature,secret,timestamp)).status,'needs_repair');assert.equal((await q('SELECT count(*) FROM payment_transactions WHERE organisation_id=$1',[org])).rows[0].count,'1');assert.equal((await q("SELECT count(*)::int AS n FROM payment_exceptions WHERE organisation_id=$1 AND kind='extra_payment'",[org])).rows[0].n,1);
  const original=(await q('SELECT period_end FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[org,seller,subscription])).rows[0].period_end.getTime();
  const extension=await prepareTestExtension(u,subscription);
  const extSession=await openTestCheckout(u,extension.id,{key:'sk_test_fixture',publicOrigin:'https://plixfen.example.test'},async()=>Response.json({id:'cs_test_'+extension.id.replaceAll('-',''),url:'https://checkout.stripe.com/c/pay/test',livemode:false}));

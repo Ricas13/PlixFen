@@ -1,3 +1,4 @@
+import type {PoolClient} from 'pg';
 import {applyCredit,recordCreditApplication} from './customer-credit.ts';
 import {handleMembershipRecurring} from './wholesale-recurring.ts';
 import {quotePromotion,reservePromotion} from './promotions.ts';
@@ -84,35 +85,76 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  return settleVerifiedOneTime('stripe',evidence);
 }
 // Internal boundary: callers must supply evidence from authenticated provider APIs or verified signed events.
-export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:{account:string;checkoutId:string;sessionId:string;paymentId:string;eventId:string;kind:string;amountMinor:number;currency:string}){
+// "Accept first, repair later": once a payment is authentic (signature or authenticated readback, and a known merchant) it is ALWAYS recorded and, where the
+// customer is known, access is granted. Anything unusual (a different amount, paid after the checkout expired, paid twice, no matching checkout) is stored in
+// payment_exceptions for a person to repair, instead of being rejected and left to the processor's retries while the customer waits.
+type Evidence={account:string;checkoutId:string;sessionId:string;paymentId:string;eventId:string;kind:string;amountMinor:number;currency:string};
+async function noteException(c:PoolClient,scope:string[],merchantId:string,provider:string,e:{paymentId:string;kind:string;payment?:string|null;checkout?:string|null;subscription?:string|null;customer?:string|null;amount:number;expected?:number|null;currency:string;detail:string}){
+ await c.query("INSERT INTO payment_exceptions(organisation_id,seller_id,id,merchant_id,provider,external_payment_id,kind,payment_id,checkout_id,subscription_id,customer_id,amount_minor,expected_minor,currency,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT(organisation_id,seller_id,provider,external_payment_id,kind) DO NOTHING",[...scope,randomUUID(),merchantId,provider,e.paymentId.slice(0,100),e.kind,e.payment??null,e.checkout??null,e.subscription??null,e.customer??null,e.amount,e.expected??null,e.currency,e.detail.slice(0,300)]);
+}
+export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:Evidence){
  const c=await pool.connect();try{await c.query('BEGIN');
  const merchants=await c.query("SELECT * FROM merchant_accounts WHERE provider=$2 AND external_account_id=$1 AND test_mode AND status='verified'",[evidence.account,provider]);if(merchants.rowCount!==1)throw Error('merchant_not_configured');
  const m=merchants.rows[0],scope=[m.organisation_id,m.seller_id];
- const r=await c.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND merchant_id=$4 FOR UPDATE',[...scope,evidence.checkoutId,m.id]);if(!r.rowCount)throw Error('checkout_not_found');const q=r.rows[0];
- if(q.billing_mode!=='one_time'||q.external_session_id!==evidence.sessionId||Number(q.price_minor)!==evidence.amountMinor||q.currency!==evidence.currency)throw Error('settlement_mismatch');
+ // Idempotency: the same signed event is processed once.
+ const seen=await c.query("SELECT 1 FROM payment_events WHERE organisation_id=$1 AND seller_id=$2 AND provider=$3 AND event_id=$4",[...scope,provider,evidence.eventId]);
+ const r=await c.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND merchant_id=$4 FOR UPDATE',[...scope,evidence.checkoutId,m.id]);
+ const q=r.rows[0];
+ // Not matched to any checkout of this merchant (or a different session): the money is real but we do not know whose it is. Record it for a person to assign.
+ if(!q||q.billing_mode!=='one_time'||q.external_session_id!==evidence.sessionId){
+  await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",[...scope,m.external_account_id,provider,evidence.eventId,evidence.kind]);
+  await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:'unmatched',checkout:q?.id??null,amount:evidence.amountMinor,currency:evidence.currency,detail:'A payment arrived that does not match any checkout. Give the right customer access, or refund it in '+(provider==='paypal'?'PayPal':'Stripe')+'.'});
+  await c.query('COMMIT');return {status:'needs_repair',reason:'unmatched'} as const;}
  const existing=await c.query('SELECT external_payment_id FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3',[...scope,q.id]);
- if(existing.rowCount){if(existing.rows[0].external_payment_id!==evidence.paymentId||q.state!=='settled')throw Error('settlement_conflict');await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
- if(q.state!=='pending')throw Error('settlement_requires_review');
- await finalizeCheckoutFunding(c,m.organisation_id,m.seller_id,q.id,'capture');
- const payment=randomUUID(),sub=q.extension_of??q.change_subscription_id??q.trial_conversion_id??randomUUID(),job=randomUUID();
- const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$6,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind,provider]);if(!event.rowCount)throw Error('settlement_event_conflict');
- await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,m.id,q.id,evidence.paymentId,q.price_minor,q.currency]);
- if(q.trial_conversion_id){
- const trial=await c.query("UPDATE trial_issuances SET converted_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND customer_id=$4 AND converted_at IS NULL RETURNING subscription_id",[...scope,sub,q.customer_id]);if(!trial.rowCount)throw Error('trial_conversion_requires_review');
- const changed=await c.query("UPDATE commercial_subscriptions SET state='paid',period_start=now(),period_end=now()+($4::integer*interval '1 day'),price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND version_id=$6 AND server_id=$7 AND customer_id=$8 AND currency=$9 AND state IN ('trial','expired') RETURNING period_start,period_end",[...scope,sub,q.duration_days,q.original_price_minor??q.price_minor,q.version_id,q.server_id,q.customer_id,q.currency]);if(!changed.rowCount)throw Error('trial_conversion_requires_review');await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,changed.rows[0].period_start,changed.rows[0].period_end,q.price_minor,q.currency]);
- }else if(q.change_subscription_id){await applyPaidPlanChange(c,q,payment);}
- else if(q.extension_of){
- const current=await c.query("SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE",[...scope,sub]);const existing=current.rows[0];
- if(!existing||!['paid','expired'].includes(existing.state)||existing.customer_id!==q.customer_id||existing.version_id!==q.version_id||existing.server_id!==q.server_id||existing.currency!==q.currency)throw Error('extension_requires_review');
- const extended=await c.query("UPDATE commercial_subscriptions SET state='paid',period_end=greatest(period_end,now())+($4::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 RETURNING period_end",[...scope,sub,q.duration_days]);
- await c.query("INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6::timestamptz-($7::integer*interval '1 day'),$6,$8,$9)",[...scope,randomUUID(),sub,payment,extended.rows[0].period_end,q.duration_days,q.price_minor,q.currency]);
- }else{
- await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,'paid',now(),now()+($8::integer*interval '1 day'),$9,$10)",[...scope,sub,q.customer_id,q.version_id,q.provider,q.server_id,q.duration_days,q.original_price_minor??q.price_minor,q.currency]);
- await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) SELECT $1,$2,$3,id,$4,period_start,period_end,$6,currency FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$5',[...scope,randomUUID(),payment,sub,q.price_minor]);}
+ if(existing.rowCount){
+  if(existing.rows[0].external_payment_id===evidence.paymentId){await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
+  // The same checkout was paid a second time with a different payment: keep the first, flag the second (usually to be refunded).
+  await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",[...scope,m.external_account_id,provider,evidence.eventId,evidence.kind]);
+  await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:'extra_payment',checkout:q.id,subscription:q.subscription_id,customer:q.customer_id,amount:evidence.amountMinor,currency:evidence.currency,detail:'This checkout was paid twice. The customer already has access from the first payment. Usually refund this one in '+(provider==='paypal'?'PayPal':'Stripe')+', or give them extra days.'});
+  await c.query('COMMIT');return {status:'needs_repair',reason:'extra_payment',subscriptionId:q.subscription_id} as const;}
+ if(seen.rowCount){await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
+ const flags:{kind:string;detail:string}[]=[];
+ const amountOk=Number(q.price_minor)===evidence.amountMinor&&q.currency===evidence.currency;
+ if(!amountOk)flags.push({kind:'amount_differs',detail:'Expected '+(Number(q.price_minor)/100).toFixed(2)+' '+q.currency+' but received '+(evidence.amountMinor/100).toFixed(2)+' '+evidence.currency+'. Access was given as for the plan; check whether to top up or refund.'});
+ if(q.state!=='pending')flags.push({kind:'paid_after_expiry',detail:'This checkout had already '+(q.state==='expired'?'expired':'been closed')+' when the payment arrived. Access was given anyway.'});
+ // Charging the reseller's credit: if the hold was already released (expired checkout) say so instead of failing.
+ await c.query('SAVEPOINT funding');try{await finalizeCheckoutFunding(c,m.organisation_id,m.seller_id,q.id,'capture');await c.query('RELEASE SAVEPOINT funding');}
+ catch{await c.query('ROLLBACK TO SAVEPOINT funding');flags.push({kind:'needs_review',detail:'The reseller credit for this sale could not be charged automatically (the hold had been released). Adjust their credit by hand if needed.'});}
+ const payment=randomUUID(),job=randomUUID();let sub=q.extension_of??q.change_subscription_id??q.trial_conversion_id??randomUUID();
+ const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$6,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind,provider]);if(!event.rowCount){await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
+ // The money actually received is what is recorded (even when it differs from the quote).
+ await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,m.id,q.id,evidence.paymentId,evidence.amountMinor,evidence.currency]);
+ const paid=evidence.amountMinor>0?evidence.amountMinor:Number(q.price_minor);
+ const newSubscription=async(id:string)=>{
+  await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,'paid',now(),now()+($8::integer*interval '1 day'),$9,$10)",[...scope,id,q.customer_id,q.version_id,q.provider,q.server_id,q.duration_days,q.original_price_minor??q.price_minor,q.currency]);
+  await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) SELECT $1,$2,$3,id,$4,period_start,period_end,$6,$7 FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$5',[...scope,randomUUID(),payment,id,paid,evidence.currency]);};
+ // A trial conversion, extension or plan change whose target changed meanwhile falls back to a fresh subscription (the customer paid, so they get their plan).
+ const special=Boolean(q.trial_conversion_id||q.change_subscription_id||q.extension_of);
+ if(special){
+  await c.query('SAVEPOINT special');
+  try{
+   if(q.trial_conversion_id){
+    const trial=await c.query("UPDATE trial_issuances SET converted_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND customer_id=$4 AND converted_at IS NULL RETURNING subscription_id",[...scope,sub,q.customer_id]);if(!trial.rowCount)throw Error('fallback');
+    const changed=await c.query("UPDATE commercial_subscriptions SET state='paid',period_start=now(),period_end=now()+($4::integer*interval '1 day'),price_minor=$5 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND version_id=$6 AND server_id=$7 AND customer_id=$8 AND currency=$9 AND state IN ('trial','expired') RETURNING period_start,period_end",[...scope,sub,q.duration_days,q.original_price_minor??q.price_minor,q.version_id,q.server_id,q.customer_id,q.currency]);if(!changed.rowCount)throw Error('fallback');
+    await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,changed.rows[0].period_start,changed.rows[0].period_end,paid,evidence.currency]);
+   }else if(q.change_subscription_id){await applyPaidPlanChange(c,q,payment);}
+   else{
+    const current=await c.query("SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE",[...scope,sub]);const ex=current.rows[0];
+    if(!ex||!['paid','expired'].includes(ex.state)||ex.customer_id!==q.customer_id||ex.version_id!==q.version_id||ex.server_id!==q.server_id||ex.currency!==q.currency)throw Error('fallback');
+    const extended=await c.query("UPDATE commercial_subscriptions SET state='paid',period_end=greatest(period_end,now())+($4::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 RETURNING period_end",[...scope,sub,q.duration_days]);
+    await c.query("INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6::timestamptz-($7::integer*interval '1 day'),$6,$8,$9)",[...scope,randomUUID(),sub,payment,extended.rows[0].period_end,q.duration_days,paid,evidence.currency]);
+   }
+   await c.query('RELEASE SAVEPOINT special');
+  }catch{
+   await c.query('ROLLBACK TO SAVEPOINT special');sub=randomUUID();await newSubscription(sub);
+   flags.push({kind:'needs_review',detail:'This was meant to '+(q.trial_conversion_id?'convert a trial':q.change_subscription_id?'change a plan':'extend a plan')+' but that changed in the meantime, so a new plan was started instead. Check the customer has the right plan.'});
+  }
+ }else await newSubscription(sub);
  await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
+ for(const f of flags)await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:f.kind,payment,checkout:q.id,subscription:sub,customer:q.customer_id,amount:evidence.amountMinor,expected:Number(q.price_minor),currency:evidence.currency,detail:f.detail});
  await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,job,'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
- await c.query('COMMIT');return {status:'settled',subscriptionId:sub} as const;
- }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ await c.query('COMMIT');return {status:'settled',subscriptionId:sub,flagged:flags.length} as const;
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
 
 export async function configureStripeTestMerchant(scope:Scope,account:string,key:string,fetcher:typeof fetch=fetch){

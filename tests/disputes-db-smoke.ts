@@ -46,7 +46,7 @@ try{
  await assert.rejects(settleStripeTestWebhook(...Object.values(signed({id:'evt_x3',type:'charge.dispute.created',account:'acct_unknown1234',livemode:false,data:{object:{id:'dp_x',amount:600,currency:'gbp',payment_intent:pi,status:'needs_response',livemode:false}}})) as [Buffer,string],secret,now0),/merchant_not_configured/);
  assert.equal((await listDisputes(B.actor)).length,0,'another tenant sees none');
  // ---- PayPal: same engine
- await q("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'paypal','PPMERCH1',true,'verified')",[B.org,B.seller,R()]);
- await assert.rejects(recordPayPalDispute('PPMERCH1',{id:'WH-1',event_type:'CUSTOMER.DISPUTE.CREATED',resource:{dispute_id:'PP-D-1',status:'OPEN',dispute_amount:{currency_code:'GBP',value:'6.00'},disputed_transactions:[{seller_transaction_id:'CAPTURE123456'}]}}),/dispute_payment_not_found/);
+ const ppAccount='PPM'+R().replaceAll('-','').slice(0,10);await q("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'paypal',$4,true,'verified')",[B.org,B.seller,R(),ppAccount]);
+ await assert.rejects(recordPayPalDispute(ppAccount,{id:'WH-1',event_type:'CUSTOMER.DISPUTE.CREATED',resource:{dispute_id:'PP-D-1',status:'OPEN',dispute_amount:{currency_code:'GBP',value:'6.00'},disputed_transactions:[{seller_transaction_id:'CAPTURE123456'}]}}),/dispute_payment_not_found/);
  console.log('Chargebacks: open, review, won, lost, duplicates, settings, safety and isolation verified');
 }finally{await A.cleanup();await B.cleanup();await pool.end();}
