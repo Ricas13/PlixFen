@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {sendForSeller} from './seller-email.ts';
 import {pool} from './connection.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 const day="to_char(now() at time zone 'utc','YYYY-MM-DD')";
@@ -17,7 +18,8 @@ export async function queueLifecycleNotices(smtpConfigured=Boolean(process.env.S
  await staff('security',`SELECT a.organisation_id,s.id AS seller_id,'sec-mfa:'||a.id AS event_key FROM audit_events a JOIN sellers s ON s.organisation_id=a.organisation_id AND s.kind='admin' WHERE a.action='mfa.disabled' AND a.created_at>now()-interval '7 days'`,'Two-factor authentication was disabled on an account in your workspace. Confirm this was intended.');
  await staff('reconciliation',`SELECT organisation_id,seller_id,'recon:'||id AS event_key FROM reconciliation_findings WHERE state='open'`,'A payment reconciliation difference needs review.');
  // Customer notices: only the customer's own subscription facts, in-app and (when preferred) email.
- const email=smtpConfigured?"CASE WHEN coalesce(p.email_enabled,true) THEN 'queued' ELSE 'none' END":"'none'";
+ // Email is queued when the platform has SMTP, or when this seller has their own verified server.
+ const email=`CASE WHEN (${smtpConfigured?'true':'false'} OR EXISTS(SELECT 1 FROM seller_smtp m WHERE m.organisation_id=x.organisation_id AND m.seller_id=x.seller_id AND m.enabled AND m.verified_at IS NOT NULL)) AND coalesce(p.email_enabled,true) THEN 'queued' ELSE 'none' END`;
  const customer=(kind:string,select:string,message:string)=>pool.query(`INSERT INTO inbox_notifications(organisation_id,seller_id,id,audience,customer_id,kind,message,event_key,email_state) SELECT x.organisation_id,x.seller_id,gen_random_uuid(),'customer',x.customer_id,'${kind}',${message},x.event_key,${email} FROM (${select}) x LEFT JOIN notification_preferences p ON (p.organisation_id,p.seller_id,p.customer_id)=(x.organisation_id,x.seller_id,x.customer_id) ON CONFLICT DO NOTHING`);
  const window=`s.period_end>now() AND s.period_end<=now()+make_interval(days=>coalesce((SELECT n.expiry_notice_days FROM notification_settings n WHERE n.organisation_id=s.organisation_id AND n.seller_id=s.seller_id),3))`;
  await customer('trial_expiring',`SELECT s.organisation_id,s.seller_id,s.customer_id,'trial:'||s.id||':'||extract(epoch from s.period_end)::bigint AS event_key,s.period_end FROM commercial_subscriptions s WHERE s.state='trial' AND ${window}`,`'Your trial ends on '||to_char(x.period_end,'DD Mon YYYY')||'. Choose a plan to keep access.'`);
@@ -43,7 +45,7 @@ export async function deliverCustomerEmails(send:Send=smtpSend){
  for(const n of r.rows){let state='needs_review';try{
   const to=(await pool.query('SELECT c.email FROM customer_accounts c WHERE (c.organisation_id,c.seller_id,c.id)=($1,$2,$3)',[n.organisation_id,n.seller_id,n.customer_id])).rows[0]?.email;
   const pref=(await pool.query('SELECT email_enabled FROM notification_preferences WHERE (organisation_id,seller_id,customer_id)=($1,$2,$3)',[n.organisation_id,n.seller_id,n.customer_id])).rows[0];
-  if(!to||pref?.email_enabled===false)state='none';else{await send(to,'PlixFen notification',n.message);state='sent';}
+  if(!to||pref?.email_enabled===false)state='none';else{await sendForSeller(n.organisation_id,n.seller_id,to,'PlixFen notification',n.message,send);state='sent';}
  }catch{/* held for review; never blindly resent */}
  await pool.query("UPDATE inbox_notifications SET email_state=$4,email_lease_until=NULL WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND email_state='sending'",[n.organisation_id,n.seller_id,n.id,state]);}
 }

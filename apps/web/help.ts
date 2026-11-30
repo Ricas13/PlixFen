@@ -7,6 +7,7 @@ const pw='At least 16 characters. A few random words joined together works well.
 const code='The 6-digit code from your authenticator app. Lost your phone? Use a recovery code.';
 const L:Record<string,string>={
  'type a symbol or code':'Type your currency symbol (£, €, zł…) or its three-letter code (SEK). If a symbol is shared, we will ask you to choose.',
+ 'mail server':'The address of your outgoing mail (SMTP) server, for example smtp.example.com. Your email provider can tell you.','port':'587 with STARTTLS is the usual choice. All connections are encrypted.','username':'The login for your mail server, often your email address.','password (leave blank to keep)':'The mail server password. It is stored encrypted and never shown again. Leave blank to keep the current one.','from name':'The sender name customers see, like your business name.','from address':'The email address customers see mail coming from. It must be allowed by your mail server.','reply-to address (optional)':'Where replies go, if different from the From address.',
  'plan name':'The name customers see, for example "Standard".','price in minor currency units':price,'price in minor units':price,'price in minor units (e.g. 600 = £6)':price,
  'duration (days)':'How long one purchase lasts. 30 is about a month.','exact duration in days':'How long one purchase lasts, in days.',
  'simultaneous streams':streams,'streams (leave blank to inherit)':streams+' Leave blank to use the plan setting.','maximum streams per customer':streams,'exact streams (fixed) / included streams (formula)':streams,

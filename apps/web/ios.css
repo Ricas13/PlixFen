@@ -268,3 +268,4 @@ html:not(.js) .tip:hover::after,html:not(.js) .tip:focus::after{content:attr(dat
 .card .viz,.card details.viz-table{background:none;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 .gv-dot[hidden],.gv-cross[hidden]{display:none}
 @media(max-width:760px){.grid.kpis{grid-template-columns:1fr 1fr!important}.kpi{padding:14px}.kpi .stat{font-size:22px}}
+.stream-actions{margin-top:14px}
