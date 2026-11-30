@@ -58,23 +58,58 @@
 })();
 (()=>{const badges=document.querySelectorAll('[data-inbox-badge]');if(!badges.length)return;fetch('/inbox/count',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.unread>0)badges.forEach(b=>{b.textContent=d.unread>99?'99+':String(d.unread);b.hidden=false;});}).catch(()=>{});})();
 document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.closest('[data-print]'))window.print();});
-// Guided onboarding coachmark: spotlight the target element and keep the tip card in view. Works without JS as a plain card.
+// Guided tour: dim and blur everything except the current element, and float a balloon next to it. Works without JS as a plain card.
 (()=>{
  const card=document.querySelector('[data-coach]');if(!card)return;
+ const welcome=card.hasAttribute('data-welcome');
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches,narrow=()=>matchMedia('(max-width: 760px)').matches;
  const parts=(card.dataset.target||'').split(/,(?![^\[]*\])/).map(x=>x.trim()).filter(Boolean);
- let target=null;for(const sel of parts){try{const el=document.querySelector('main '+sel)||document.querySelector(sel);if(el){target=el;break;}}catch{/* invalid selector: ignore */}}
- card.tabIndex=-1;card.focus({preventScroll:true});
- const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
- addEventListener('keydown',e=>{if(e.key==='Escape'){const c=card.querySelector('.coach-close');if(c)c.click();}});
- if(!target)return;
- const big=()=>{const r=target.getBoundingClientRect();return r.width*r.height>innerWidth*innerHeight*0.55||target.tagName==='MAIN';};
- if(big())return; // a whole page: just show the card
- const spot=document.createElement('div');spot.className='coach-spot';document.body.appendChild(spot);
- const place=()=>{const r=target.getBoundingClientRect(),pad=10;Object.assign(spot.style,{top:(r.top-pad)+'px',left:(r.left-pad)+'px',width:(r.width+pad*2)+'px',height:(r.height+pad*2)+'px'});};
- const narrow=matchMedia('(max-width: 760px)').matches;
- target.scrollIntoView({behavior:reduce?'auto':'smooth',block:narrow?'start':'center'});if(narrow)setTimeout(()=>scrollBy(0,-90),50);
+ let target=null;if(!welcome)for(const sel of parts){try{const el=document.querySelector('main '+sel)||document.querySelector(sel);if(el){target=el;break;}}catch{/* invalid selector: ignore */}}
+ card.tabIndex=-1;
+ (welcome?card.querySelector('.coach-next')||card:card).focus({preventScroll:true}); // steps focus the balloon itself (arrow keys / Esc work from there); the welcome focuses its button
+ const act=sel=>{const a=card.querySelector(sel);if(a){a.click();return true;}return false;};
+ addEventListener('keydown',e=>{if(e.target&&/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))return;
+  if(e.key==='Escape')act('.coach-close')||card.querySelector('.coach-sub form:last-child button,.coach-actions form button')?.click();
+  else if(e.key==='ArrowRight')act('.coach-next');else if(e.key==='ArrowLeft')act('.coach-back');});
+ // Four dim-and-blur panels around a hole (or one panel over the whole page when the target is the whole page / there is none).
+ const mk=c=>{const d=document.createElement('div');d.className='coach-shade '+c;document.body.appendChild(d);return d;};
+ const sh={t:mk('t'),b:mk('b'),l:mk('l'),r:mk('r')};
+ const ring=document.createElement('div');ring.className='coach-spot';document.body.appendChild(ring);
+ const rect=el=>{const r=el.getBoundingClientRect();return r;};
+ const big=()=>{if(!target)return true;const r=rect(target);return r.width*r.height>innerWidth*innerHeight*0.6||target.tagName==='MAIN';};
+ const box=(d,x,y,w,h)=>Object.assign(d.style,{left:x+'px',top:y+'px',width:Math.max(0,w)+'px',height:Math.max(0,h)+'px'});
+ const place=()=>{
+  const W=innerWidth,H=innerHeight,cw=card.offsetWidth,ch=card.offsetHeight,m=16;
+  if(big()){box(sh.t,0,0,W,H);box(sh.b,0,0,0,0);box(sh.l,0,0,0,0);box(sh.r,0,0,0,0);ring.style.display='none';
+   card.dataset.side='center';if(!narrow())Object.assign(card.style,{left:Math.max(m,(W-cw)/2)+'px',top:Math.max(m,(H-ch)/2)+'px',right:'auto',bottom:'auto'});return;}
+  const pad=10,r=rect(target),x=r.left-pad,y=r.top-pad,w=r.width+pad*2,h=r.height+pad*2;
+  box(sh.t,0,0,W,y);box(sh.b,0,y+h,W,H-(y+h));box(sh.l,0,y,x,h);box(sh.r,x+w,y,W-(x+w),h);
+  Object.assign(ring.style,{display:'block',left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
+  if(narrow()){card.dataset.side='bottom';return;}
+  // Balloon next to the highlighted element: right, left, below, above; otherwise tucked into the corner.
+  // The balloon narrows (down to 290px) to fit beside the element when there is not quite room at full width.
+  card.style.width='';const full=card.offsetWidth,gap=18,fit=room=>room>=full?full:room>=290?room:0;
+  const roomR=W-m-(x+w+gap),roomL=x-gap-m,wR=fit(roomR),wL=fit(roomL);
+  let side='corner',L=W-cw-24,T=H-ch-24;
+  const setW=v=>{card.style.width=v+'px';return {cw:card.offsetWidth,ch:card.offsetHeight};};
+  const clampY=(v,hh)=>Math.min(Math.max(m,v),H-hh-m),clampX=(v,ww)=>Math.min(Math.max(m,v),W-ww-m);
+  if(wR){const d=setW(wR);side='right';L=x+w+gap;T=clampY(y+h/2-d.ch/2,d.ch);}
+  else if(wL){const d=setW(wL);side='left';L=x-gap-d.cw;T=clampY(y+h/2-d.ch/2,d.ch);}
+  else if(y+h+gap+ch<=H-m){side='below';T=y+h+gap;L=clampX(x+w/2-cw/2,cw);}
+  else if(y-gap-ch>=m){side='above';T=y-gap-ch;L=clampX(x+w/2-cw/2,cw);}
+  card.dataset.side=side;Object.assign(card.style,{left:L+'px',top:T+'px',right:'auto',bottom:'auto'});
+  // The balloon's pointer aims at the middle of the highlighted element.
+  const cw2=card.offsetWidth,ch2=card.offsetHeight;card.style.setProperty('--ax',Math.min(Math.max(24,x+w/2-L),cw2-24)+'px');card.style.setProperty('--ay',Math.min(Math.max(24,y+h/2-T),ch2-24)+'px');
+ };
+ if(target&&!big()){const nw=narrow();
+  // Phones: the balloon is docked at the bottom, so add room below the page and scroll the element up to just under the header, so the balloon never covers it.
+  if(nw){const sp=document.createElement('div');sp.setAttribute('aria-hidden','true');sp.className='coach-spacer';sp.style.height=(card.offsetHeight+150)+'px';(document.querySelector('main')||document.body).appendChild(sp);
+   const hdr=document.querySelector('.top'),off=(hdr?hdr.getBoundingClientRect().bottom:90)+14;
+   const to=()=>scrollBy({top:target.getBoundingClientRect().top-off,behavior:reduce?'auto':'smooth'});to();setTimeout(to,450);}
+  else target.scrollIntoView({behavior:reduce?'auto':'smooth',block:'center'});}
  place();let raf=0;const upd=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(place);};
- addEventListener('scroll',upd,{passive:true});addEventListener('resize',upd);setTimeout(place,500);setTimeout(place,900);
+ addEventListener('scroll',upd,{passive:true});addEventListener('resize',upd);setTimeout(place,350);setTimeout(place,750);setTimeout(place,1200);
+ document.body.classList.add('touring');
 })();
 
 // Press / anywhere (outside a form field) to jump to search.

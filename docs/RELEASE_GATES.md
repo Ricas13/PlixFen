@@ -110,6 +110,7 @@ This branch is a development implementation, not production certification. Keep 
 - [x] Global search (admins and resellers): customers, plans, payments, expenses, resellers, servers and pages, own seller only, wildcard characters matched literally; `/` focuses the search box.
 - [x] Needs-attention queue: one ranked list (failed/stuck provisioning, unconfirmed refunds, reconciliation differences, reseller refund cases, unreachable servers, failing email or domains, plans ending soon, unpaid checkouts) plus a summary strip on the overview.
 - [x] Expenses ledger and true profit: record costs per category in any supported currency (never converted; other-currency costs listed separately), void instead of delete, costs and true profit charts over the same time frames as Growth.
+- [x] Guided tour: new users get a welcome balloon; each step dims and blurs the rest of the page, rings the element to use and floats a balloon beside it (narrowing to fit; docked above the tab bar on phones) with an explanation, a concrete example, progress dots, Back / Next / Skip this step / End tour, arrow keys and Esc. Glass background orbs and coloured section icon badges added alongside.
 - [x] Explicit provider capability matrix (Jellyfin watchdog is not a hard limit; Emby has no automated secure creation; Plex has no per-user stream limits)
 - [x] HTTP-level cross-tenant/role/CSRF/session attack tests, run against the RLS-enforced stack in CI
 - [ ] Live end-to-end and legal/commercial certification

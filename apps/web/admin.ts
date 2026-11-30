@@ -293,13 +293,26 @@ function guideCard(s:Session,ob:Onboarding){
 }
 function coachmark(s:Session,ob:Onboarding,id:string,path:string){
  const i=ob.steps.findIndex(x=>x.id===id);const st=ob.steps[i];if(!st||st.href!==path||ob.dismissed)return '';
- const nxt=nextStep(ob.steps.map(x=>({id:x.id,done:x.done||x.id===id,skipped:x.skipped})),id);const nextSt=ob.steps.find(x=>x.id===nxt);
- const nextHref=nextSt?stepUrl(nextSt):'/';
- return '<aside class="coach" role="dialog" aria-label="Guided setup: '+escape(st.title)+'" data-coach data-target="'+escape(st.selector)+'"><div class="coach-step">Step '+(i+1)+' of '+ob.total+(st.optional?' · optional':'')+'</div><h3>'+escape(st.title)+'</h3><p>'+escape(st.body)+'</p><div class="coach-actions"><a class="button small" href="'+escape(nextHref)+'">'+(nextSt?'Next step':'Finish')+'</a>'+(st.manual&&!st.done?form(s,'/onboarding/done','<input type="hidden" name="step" value="'+escape(id)+'"><input type="hidden" name="guide" value="1">','Mark done'):'')+form(s,'/onboarding/skip','<input type="hidden" name="step" value="'+escape(id)+'"><input type="hidden" name="guide" value="1">','Skip step')+form(s,'/onboarding/dismiss','','Skip guide')+'<a class="coach-close" href="'+escape(path)+'" aria-label="Close this tip">Close</a></div></aside>';
+ const nxt=nextStep(ob.steps.map(x=>({id:x.id,done:x.done||x.id===id,skipped:x.skipped})),id);const cand=ob.steps.findIndex(x=>x.id===nxt);const nextSt=cand>i?ob.steps[cand]:undefined; // the tour moves forward only; after the last step it finishes
+ const prev=i>0?ob.steps[i-1]:undefined;
+ const hidden='<input type="hidden" name="step" value="'+escape(id)+'"><input type="hidden" name="guide" value="1">';
+ const dots='<span class="coach-dots" aria-hidden="true">'+ob.steps.map((x,k)=>'<i'+(k===i?' class="on"':x.done||x.skipped?' class="done"':'')+'></i>').join('')+'</span>';
+ return '<aside class="coach" role="dialog" aria-label="Guided tour: '+escape(st.title)+'" data-coach data-target="'+escape(st.selector)+'">'
+  +'<div class="coach-top"><span class="coach-step">Step '+(i+1)+' of '+ob.total+(st.optional?' · optional':'')+'</span>'+dots+'<a class="coach-close" href="'+escape(path)+'" aria-label="Pause the tour" data-tip="Pause the tour. You can continue from the Getting started guide.">✕</a></div>'
+  +'<h3>'+escape(st.title)+(st.done?' <span class="chip">Done ✓</span>':'')+'</h3><p>'+escape(st.body)+'</p>'
+  +'<div class="coach-example"><b>For example</b>'+escape(st.example)+'</div>'
+  +'<div class="coach-actions">'+(prev?'<a class="button secondary small coach-back" href="'+escape(stepUrl(prev))+'">Back</a>':'')+'<a class="button small coach-next" href="'+escape(nextSt?stepUrl(nextSt):'/')+'">'+(nextSt?'Next':'Finish')+'</a></div>'
+  +'<div class="coach-sub">'+(st.manual&&!st.done?form(s,'/onboarding/done',hidden,'Mark done'):'')+form(s,'/onboarding/skip',hidden,'Skip this step')+form(s,'/onboarding/dismiss','','End tour')+'</div></aside>';
+}
+function welcomeBalloon(s:Session,ob:Onboarding){
+ const first=ob.steps.find(x=>x.id===ob.next)??ob.steps[0];if(!first)return '';
+ return '<aside class="coach coach-welcome" role="dialog" aria-label="Welcome" data-coach data-welcome><h3>Welcome to PlixFen</h3><p>Take a quick guided tour. We will dim the page and show you one thing at a time, with an example of what to type. It takes about two minutes, and you can stop whenever you like.</p>'
+  +'<div class="coach-actions"><a class="button coach-next" href="'+escape(stepUrl(first))+'">Start the tour</a>'+form(s,'/onboarding/dismiss','','Not now')+'</div></aside>';
 }
 async function withGuide(html:string,s:Session,path:string,query:URLSearchParams){
  let out=html;const ob=await onboardingFor({organisationId:s.organisation_id,sellerId:s.seller_id,userId:s.user_id,role:s.role});
  if(path==='/'&&!query.get('guide'))out=out.replace('</h1>','</h1>'+guideCard(s,ob));
+ if(path==='/'&&!query.get('guide')&&!ob.dismissed&&ob.handled===0&&!ob.complete)out=out.replace('</main>',welcomeBalloon(s,ob)+'</main>');
  if(path==='/'&&(s.role==='admin'||s.role==='reseller'))out=out.replace('</main>',(await overviewSummary(s))+'</main>');
  const g=query.get('guide');if(g){const c=coachmark(s,ob,g,path);if(c)out=out.replace('</main>',c+'</main>');}
  return out;

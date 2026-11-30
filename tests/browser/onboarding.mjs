@@ -30,7 +30,7 @@ await ap.locator('.guide-step.open',{hasText:skipTarget.text}).locator('button:h
 st=await steps(ap);assert.ok(st.find(s=>s.text===skipTarget.text).cls.includes('skipped'),'skipped step is marked');await ap.reload();st=await steps(ap);assert.ok(st.find(s=>s.text===skipTarget.text).cls.includes('skipped'),'skip persists');
 // Skip step from a coachmark continues to the next highlighted step.
 const next=await ap.locator('.guide-step.current a:has-text("Show me")').getAttribute('href');await ap.goto(base+next);await ap.waitForSelector('.coach');const t1=await ap.locator('.coach h3').innerText();
-await ap.locator('.coach button:has-text("Skip step")').click();await ap.waitForSelector('.coach');assert.notEqual(await ap.locator('.coach h3').innerText(),t1,'moved on to the next step');
+await ap.locator('.coach button:has-text("Skip this step")').click();await ap.waitForSelector('.coach');assert.notEqual(await ap.locator('.coach h3').innerText(),t1,'moved on to the next step');
 // Close just removes the tip.
 await ap.locator('.coach-close').click();await ap.waitForTimeout(300);assert.equal(await ap.locator('.coach').count(),0);
 // Skip the whole guide: gone from the overview, remembered in a fresh browser session.
@@ -53,7 +53,8 @@ await actx.close();
  const {ctx:vctx,page:v}=await open();const email='guide-'+Date.now()+'@example.test',pw='visitor-password-1234';
  await v.goto(base+'/shop/'+seller+'/register');await v.waitForTimeout(3500);await v.fill('input[name=name]','Guide Visitor');await v.fill('input[name=email]',email);await v.fill('input[name=password]',pw);await v.click('button.button');await v.waitForLoadState();
  await signIn(v,email,pw);assert.ok(await v.locator('.guide').isVisible(),'customers get a guide too');const cs=await steps(v);assert.match(cs[0].text,/Choose a plan/);
- await v.locator('.guide-step.current a:has-text("Show me")').click();await v.waitForURL(new RegExp('/shop/'+seller+'\\?guide=plan'));await v.waitForSelector('.coach');assert.match(await v.locator('.coach h3').innerText(),/Choose a plan/);
+ // A brand-new customer is welcomed first: the dim layer blocks the page until they start the tour or say not now.
+ assert.ok(await v.locator('.coach-welcome').isVisible(),'new customers get the welcome balloon');await v.locator('.coach-welcome .coach-next').click();await v.waitForURL(new RegExp('/shop/'+seller+'\\?guide=plan'));await v.waitForSelector('.coach');assert.match(await v.locator('.coach h3').innerText(),/Choose a plan/);
  await v.goto(base+'/getting-started');await v.locator('.guide-step',{hasText:'Check your access'}).locator('button:has-text("Mark done")').click();await v.waitForLoadState('load');await v.waitForTimeout(300);assert.ok((await steps(v)).find(s=>/Check your access/.test(s.text)).cls.includes('done'),'manual steps can be marked done');
  assert.equal((await v.goto(base+'/servers')).status(),403);await vctx.close();await ctx.close();}
 assert.deepEqual(problems,[],'console errors: '+problems.join('\n'));

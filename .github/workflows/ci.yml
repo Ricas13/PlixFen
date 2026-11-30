@@ -49,6 +49,7 @@ jobs:
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/ios.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/registration.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/onboarding.mjs
+          TOUR_SQL="docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen" PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/tour.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/motion.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/fusion.mjs
           node tests/login-throttle-web-smoke.mjs
