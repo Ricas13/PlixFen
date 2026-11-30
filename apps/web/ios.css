@@ -324,3 +324,10 @@ a.item{color:inherit;text-decoration:none;transition:background .2s var(--ease-i
 @media(max-width:760px){p{line-height:1.4}.searchbox input{padding:7px 12px}.top{padding-top:6px;padding-bottom:6px}}
 /* Phones: smallest labels nudged up to the platform minimum. */
 @media(max-width:760px){.tabbar span{font-size:.6875rem}.button{font-size:.8125rem}}
+/* Phones: the header is two rows (workspace + search), so the collapsed centred title would sit on top of the search box. */
+@media(max-width:760px){.top-title{display:none}}
+/* A backdrop blur cannot see through its own ancestors, so the menu sheet (inside the tab bar) and the header would show the page through them. Make both solid enough to read. */
+.sheet-panel{background:color-mix(in srgb,var(--bg) 97%,transparent)}
+@media(max-width:760px){.top{background:color-mix(in srgb,var(--bg) 92%,transparent)}
+ /* Rows: the status stays on one line and long emails wrap cleanly. */
+ .item>.label,.item>span.label{white-space:nowrap;flex:none}.item p{overflow-wrap:anywhere}}

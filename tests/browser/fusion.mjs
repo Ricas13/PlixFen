@@ -38,5 +38,11 @@ const note='Browser test '+Date.now();
 {const {ctx,page}=await open({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true});await login(page);
  for(const p of ['/','/expenses','/attention','/search?q=test']){await page.goto(base+p);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow on '+p);}
  await page.goto(base+'/expenses');assert.equal(await page.locator('.searchbox input').isVisible(),true,'search visible on mobile');
+ const alpha=c=>{const m=/\/\s*([\d.]+)\)/.exec(c)||/rgba\([^)]*,\s*([\d.]+)\)/.exec(c);return m?Number(m[1]):1;};
+ await page.goto(base+'/');await page.waitForTimeout(700);await page.locator('.tabbar summary').tap();await page.waitForTimeout(900);
+ assert.ok(alpha(await page.evaluate(()=>getComputedStyle(document.querySelector('.sheet-panel')).backgroundColor))>=0.9,'More menu is opaque enough to read');await page.keyboard.press('Escape');
+ assert.ok(alpha(await page.evaluate(()=>getComputedStyle(document.querySelector('.top')).backgroundColor))>=0.85,'header is opaque enough that scrolled content does not ghost through');
+ await page.goto(base+'/customers');await page.waitForTimeout(700);const lab=await page.evaluate(()=>{const l=document.querySelector('.list .item .label');return l?l.getBoundingClientRect().height<28:true;});assert.ok(lab,'row status stays on one line on phones');
+ await page.goto(base+'/growth');await page.waitForTimeout(600);await page.evaluate(()=>scrollTo(0,520));await page.waitForTimeout(500);assert.equal(await page.evaluate(()=>{const t=document.querySelector('.top-title');return !t||getComputedStyle(t).display==='none';}),true,'collapsed title does not overlap the search box on phones');
  await page.screenshot({path:(process.env.SHOT_DIR??'/tmp')+'/expenses-mobile.png',fullPage:true});await ctx.close();}
 await browser.close();assert.deepEqual(problems,[],'no console problems');console.log('Fusion browser checks passed');
