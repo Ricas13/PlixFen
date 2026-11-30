@@ -19,6 +19,7 @@ export async function mkTenant(q:Q,opts:{name?:string;price?:number;currency?:st
  const extraCustomer=async(email:string,name='Extra customer')=>{const id=R();await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[org,seller,id,email,name]);return id;};
  const cleanup=async()=>{const soft=async(sql:string)=>{try{await q(sql,[org]);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};
   for(const t of ['payment_exceptions','payment_disputes','dispute_settings','manual_grants','provider_jobs','subscription_access_holds','desired_access','paid_value_intervals','payment_refund_totals','payment_transactions','checkout_funding','checkout_intents','merchant_accounts','commercial_subscriptions','customer_user_links','customer_accounts','plan_libraries','plan_servers','plan_versions','plans','library_mappings','library_groups','discovered_libraries','media_servers','web_sessions','memberships','audit_events','portal_activity','inbox_notifications','sellers'])await soft('DELETE FROM '+t+' WHERE organisation_id=$1');
+  await soft('DELETE FROM platform_usage_daily WHERE organisation_id=$1');await soft('DELETE FROM inbox_notifications WHERE organisation_id=$1');
   await soft('DELETE FROM organisations WHERE id=$1');for(const u of [admin,cuser])try{await q('DELETE FROM users WHERE id=$1',[u]);}catch{}};
  return {org,seller,admin,customer,cuser,server,version,plan,library,actor,extraCustomer,cleanup};
 }

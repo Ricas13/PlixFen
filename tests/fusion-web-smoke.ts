@@ -58,6 +58,6 @@ try{
 }finally{
  // Cleanup is best effort: on the hardened stack the audit trail is append-only, so rows that point at it cannot be removed (permission denied / still referenced).
  const soft=async(sql:string,a:unknown[])=>{try{await q(sql,a);}catch(e){const c=(e as {code?:string}).code;if(c!=='42501'&&c!=='23503')throw e;}};
- for(const o of [A,B]){for(const t of ['expenses','custom_domains','provider_jobs','customer_accounts','web_sessions','memberships','audit_events','portal_activity','sellers'])await soft('DELETE FROM '+t+' WHERE organisation_id=$1',[o]);await soft('DELETE FROM organisations WHERE id=$1',[o]);}
+ for(const o of [A,B]){for(const t of ['platform_usage_daily','inbox_notifications','expenses','custom_domains','provider_jobs','customer_accounts','web_sessions','memberships','audit_events','portal_activity','sellers'])await soft('DELETE FROM '+t+' WHERE organisation_id=$1',[o]);await soft('DELETE FROM organisations WHERE id=$1',[o]);}
  await soft('DELETE FROM audit_events WHERE actor_id=ANY($1::uuid[])',[made]);await soft('DELETE FROM users WHERE id=ANY($1::uuid[])',[made]);await pool.end();
 }
