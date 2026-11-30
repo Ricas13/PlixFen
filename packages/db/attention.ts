@@ -8,6 +8,8 @@ export async function attentionItems(a:{organisationId:string;sellerId:string;ro
  add('failed_jobs','critical',jobs,c=>plural(c,'account setup')+' failed','The media server did not accept a customer account change. Retry it or check the server.',a.role==='admin'?'/operations':'/customers');
  const stuck=await n("SELECT count(*)::int AS n FROM provider_jobs WHERE organisation_id=$1 AND seller_id=$2 AND state='queued' AND available_at<now()-interval '15 minutes'");
  add('stuck_jobs','warning',stuck,c=>plural(c,'change')+' waiting too long','Queued changes are not being picked up. The background worker may be stopped.',a.role==='admin'?'/operations':'/customers');
+ const disputes=await n("SELECT count(*)::int AS n FROM payment_disputes WHERE organisation_id=$1 AND seller_id=$2 AND state IN ('open','under_review')");
+ add('disputes','critical',disputes,c=>plural(c,'payment dispute')+' open','A customer disputed a payment with their bank. Respond with evidence in Stripe or PayPal before the deadline, or the money is lost.','/payments');
  const refunds=await n("SELECT count(*)::int AS n FROM retail_refund_requests WHERE organisation_id=$1 AND seller_id=$2 AND state='needs_review'");
  add('refunds_review','critical',refunds,c=>plural(c,'refund')+' need checking','A refund could not be confirmed with the payment processor. Check it before telling the customer.','/payments');
  const expiring=await n("SELECT count(*)::int AS n FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND state='paid' AND NOT cancel_at_period_end AND period_end>now() AND period_end<now()+interval '7 days'");

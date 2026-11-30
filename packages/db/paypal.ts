@@ -1,3 +1,4 @@
+import {recordPayPalDispute} from './disputes.ts';
 import {reconcilePayPalRefund} from './paypal-refunds.ts';
 import {randomUUID} from 'node:crypto';
 import {returnOrigin} from './request-origin.ts';
@@ -56,6 +57,7 @@ export async function handlePayPalWebhook(merchantId:string,raw:Buffer,headers:R
   if(ct.rowCount!==1)throw Error('recurring_binding_pending');
   await syncPayPalContract(ct.rows[0].id,[row.organisation_id,row.seller_id],fetcher);return {status:'recurring_reconciled'};
  }
+ if(String(event.event_type).startsWith('CUSTOMER.DISPUTE.')){const r=await recordPayPalDispute(String(merchantId),event);return r??{status:'ignored'};}
  if(event.event_type==='PAYMENT.CAPTURE.REFUNDED')return reconcilePayPalRefund(row,token,event.resource?.id,fetcher);if(event.event_type!=='PAYMENT.CAPTURE.COMPLETED')return {status:'ignored'};
  const orderId=event.resource?.supplementary_data?.related_ids?.order_id;
  const q=await pool.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_session_id=$4',[row.organisation_id,row.seller_id,row.merchant_id,orderId]);if(q.rowCount!==1)throw Error('checkout_not_found');

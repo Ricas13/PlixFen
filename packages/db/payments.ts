@@ -9,6 +9,7 @@ import {parseStripeTestExpiry,parseStripeSettlement,createStripeTestCheckout,ver
 import {reserveCheckoutFunding,finalizeCheckoutFunding} from './checkout-funding.ts';
 import {handleStripeRecurringEvent} from './recurring.ts';
 import {recordStripeTestRefund} from './refunds.ts';
+import {recordStripeDispute} from './disputes.ts';
 import {applyPaidPlanChange} from './plan-changes.ts';
 import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
@@ -66,6 +67,7 @@ export async function settleStripeTestWebhook(raw:Buffer,signature:string,secret
  const membership=await handleMembershipRecurring(raw,signature,secret,nowSeconds);if(membership)return membership;
  const recurring=await handleStripeRecurringEvent(raw,signature,secret,nowSeconds);if(recurring)return recurring;
  const refund=await recordStripeTestRefund(raw,signature,secret,nowSeconds);if(refund)return refund;
+ const dispute=await recordStripeDispute(raw,signature,secret,nowSeconds);if(dispute)return dispute;
  const expiry=parseStripeTestExpiry(raw,signature,secret,nowSeconds);
  if(expiry){
  if(await expireFundingPurchase(expiry))return {status:'expired'} as const;
