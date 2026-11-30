@@ -29,6 +29,11 @@ const note='Browser test '+Date.now();
  await page.goto(base+'/security');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>{const w=[...document.querySelectorAll('.main .card')].map(c=>Math.round(c.getBoundingClientRect().width));return w.length>1&&Math.max(...w)-Math.min(...w)<=2;}),'stacked cards have the same width');
  await page.goto(base+'/');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>{const n=document.querySelector('.nav');return n.scrollHeight<=n.clientHeight+1;}),'every menu item fits without scrolling');
  await ctx.close();}
+// Text scales with the user's text-size setting (sizes are in rem): raising the root size by 25% grows body text and labels by 25% (titles are fluid, so they grow too).
+{const {ctx,page}=await open({viewport:{width:1360,height:860}});await login(page);await page.goto(base+'/plans');await page.waitForTimeout(500);
+ const sizes=()=>page.evaluate(()=>({h1:parseFloat(getComputedStyle(document.querySelector('.main>h1')).fontSize),body:parseFloat(getComputedStyle(document.body).fontSize),label:parseFloat(getComputedStyle(document.querySelector('label')).fontSize)}));
+ const a=await sizes();assert.equal(a.body,15,'body text is 15px at the default setting');await page.evaluate(()=>{document.documentElement.style.fontSize='125%';});const b=await sizes();
+ for(const k of ['body','label'])assert.ok(Math.abs(b[k]/a[k]-1.25)<0.02,k+' follows the text-size setting');assert.ok(b.h1>a.h1*1.05,'titles grow with the text-size setting too');await ctx.close();}
 // Mobile: the search box sits under the title bar, nothing overflows sideways.
 {const {ctx,page}=await open({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true});await login(page);
  for(const p of ['/','/expenses','/attention','/search?q=test']){await page.goto(base+p);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow on '+p);}
