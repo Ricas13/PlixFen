@@ -1,3 +1,4 @@
+import {isSupportedCurrency} from './currency.ts';
 import {verifyStripeSignature} from './stripe-checkout.ts';
 const id=(v:unknown,prefix:string)=>{if(typeof v!=='string'||!v.startsWith(prefix)||!(/^[A-Za-z0-9_]+$/.test(v)))throw Error('invalid_stripe_event');return v;};
 const uuid=(v:unknown)=>{if(typeof v!=='string'||!(/^[a-f0-9-]{36}$/i.test(v)))throw Error('invalid_stripe_event');return v;};
@@ -12,7 +13,7 @@ export function parseRecurringEvent(raw:Buffer,signature:string,secret:string,no
  if(event.type==='invoice.paid'&&o?.subscription&&o.subscription_details?.metadata?.plixfen_checkout){
  if(o.livemode!==false||o.status!=='paid'||o.paid!==true||o.paid_out_of_band!==false||o.lines?.has_more!==false||!Array.isArray(o.lines?.data)||o.lines.data.length!==1||!['subscription_create','subscription_cycle'].includes(o.billing_reason))throw Error('invalid_stripe_event');
  const line=o.lines.data[0];if(line.type!=='subscription'||line.proration!==false||line.quantity!==1||line.subscription!==o.subscription||line.amount!==o.amount_paid||o.amount_due!==o.amount_paid||line.currency!==o.currency)throw Error('invalid_stripe_event');
- const start=integer(line.period?.start),end=integer(line.period?.end);if(end<=start||!['gbp','usd','eur'].includes(o.currency))throw Error('invalid_stripe_event');
+ const start=integer(line.period?.start),end=integer(line.period?.end);if(end<=start||!isSupportedCurrency(String(o.currency).toUpperCase()))throw Error('invalid_stripe_event');
  return {kind:'invoice' as const,eventId:id(event.id,'evt_'),account:id(event.account,'acct_'),externalSubscriptionId:id(o.subscription,'sub_'),checkoutId:uuid(o.subscription_details?.metadata?.plixfen_checkout),invoiceId:id(o.id,'in_'),paymentId:id(o.payment_intent,'pi_'),amountMinor:integer(o.amount_paid),currency:String(o.currency).toUpperCase(),start,end};
  }
  if(event.type==='invoice.payment_failed'&&o?.subscription&&o.subscription_details?.metadata?.plixfen_checkout){if(o.livemode!==false||o.paid===true)throw Error('invalid_stripe_event');return {kind:'failed' as const,eventId:id(event.id,'evt_'),account:id(event.account,'acct_'),externalSubscriptionId:id(o.subscription,'sub_'),checkoutId:uuid(o.subscription_details.metadata.plixfen_checkout),invoiceId:id(o.id,'in_')};}

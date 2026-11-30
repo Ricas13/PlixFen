@@ -1,10 +1,11 @@
+import {isSupportedCurrency} from '../domain/currency.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {createStripeTestCheckout,type StripeEvidence} from '../domain/stripe-checkout.ts';
 type Actor={organisationId:string;sellerId:string;userId:string};
 const enabled=()=>process.env.ENABLE_STRIPE_TEST_CHECKOUT==='true';
 export async function saveFundingOffer(a:Actor,target:string,kind:string,amount:number,price:number,currency:string){
- if(!enabled()||!['credits','membership'].includes(kind)||!Number.isSafeInteger(amount)||amount<1||amount>(kind==='membership'?3650:100000000)||!Number.isSafeInteger(price)||price<50||price>100000000||!['GBP','USD','EUR'].includes(currency))throw Error('invalid_form');
+ if(!enabled()||!['credits','membership'].includes(kind)||!Number.isSafeInteger(amount)||amount<1||amount>(kind==='membership'?3650:100000000)||!Number.isSafeInteger(price)||price<50||price>100000000||!isSupportedCurrency(currency))throw Error('invalid_form');
  const c=await pool.connect();try{await c.query('BEGIN');
  const admin=await c.query("SELECT 1 FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='admin'",[a.organisationId,a.sellerId,a.userId]);if(!admin.rowCount)throw Error('forbidden');
  const agreement=await c.query('SELECT mode FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE',[a.organisationId,target]);if(agreement.rows[0]?.mode!==kind)throw Error('invalid_form');

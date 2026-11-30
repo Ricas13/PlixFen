@@ -46,7 +46,7 @@ export function buckets(range:GrowthRange,now=new Date()):Bucket[]{
 }
 export type GrowthSeries={label:string;value:number}[];
 export type Growth={range:GrowthRange;currency:string|null;customers:GrowthSeries;paying:GrowthSeries;streams:GrowthSeries;sales:GrowthSeries;profit:GrowthSeries;revenue:GrowthSeries;topPlans:{name:string;sales:number}[];totals:{customers:number;paying:number;streams:number;sales:number;profit:number;revenue:number}};
-export async function sellerGrowth(org:string,seller:string,range:GrowthRange):Promise<Growth>{
+export async function sellerGrowth(org:string,seller:string,range:GrowthRange,preferred?:string|null):Promise<Growth>{
  if(!isGrowthRange(range))throw Error('invalid_range');
  const bs=buckets(range);const ends=bs.map(b=>b.end),starts=bs.map(b=>b.start);const first=starts[0]!;
  const lab=bs.map(b=>b.label);const fill=(m:Map<number,number>):GrowthSeries=>bs.map((b,i)=>({label:b.label,value:m.get(i+1)??0}));
@@ -60,7 +60,9 @@ export async function sellerGrowth(org:string,seller:string,range:GrowthRange):P
  const top=await pool.query("SELECT v.name,count(p.id)::int AS sales FROM paid_value_intervals p JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.id)=(p.organisation_id,p.seller_id,p.subscription_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.starts_at>=$3 GROUP BY v.name ORDER BY 2 DESC,1 LIMIT 5",[org,seller,first]);
  // Money, in the seller's main currency: payments received + wholesale sold - refunds - wholesale bought.
  const cur=await pool.query("SELECT currency FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND settled_at>=$3 GROUP BY currency ORDER BY sum(amount_minor) DESC LIMIT 1",[org,seller,first]);
- const currency:string|null=cur.rows[0]?.currency??null;
+ // Use the seller's chosen currency when they have taken payments in it; otherwise the one they earned most in.
+ const prefHas=preferred?Number((await pool.query('SELECT count(*) AS n FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND currency=$3 AND settled_at>=$4',[org,seller,preferred,first])).rows[0].n)>0:false;
+ const currency:string|null=prefHas?preferred!:cur.rows[0]?.currency??null;
  const money=async(sql:string)=>currency?toMap((await pool.query(sql,[org,seller,starts,ends,currency])).rows,'m'):new Map<number,number>();
  const received=await money("SELECT b.i,coalesce(sum(t.amount_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN payment_transactions t ON t.organisation_id=$1 AND t.seller_id=$2 AND t.currency=$5 AND t.settled_at>=b.s AND t.settled_at<b.e GROUP BY b.i");
  const refunded=await money("SELECT b.i,coalesce(sum(r.refunded_minor),0)::bigint AS m FROM unnest($3::timestamptz[],$4::timestamptz[]) WITH ORDINALITY b(s,e,i) JOIN payment_refund_totals r ON r.organisation_id=$1 AND r.seller_id=$2 AND r.updated_at>=b.s AND r.updated_at<b.e JOIN payment_transactions t ON (t.organisation_id,t.seller_id,t.id)=(r.organisation_id,r.seller_id,r.payment_id) AND t.currency=$5 GROUP BY b.i");

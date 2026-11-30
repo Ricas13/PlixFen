@@ -1,3 +1,4 @@
+import {isSupportedCurrency} from './currency.ts';
 // PayPal Subscriptions (Billing API v1) client. Request/response shapes follow the
 // documented v1 API but were NOT verified against live documentation or a sandbox in
 // this build; every response is strictly validated so a mismatch fails closed.
@@ -12,7 +13,7 @@ async function api(token:string,path:string,method:string,fetcher:typeof fetch,b
  if(!r.ok)throw Error('paypal_request_failed');if(r.status===204)return {};return r.json();
 }
 export function validatePlanSpec(p:PlanSpec){
- if(!validId(p.versionId)||!['GBP','USD','EUR'].includes(p.currency)||!Number.isInteger(p.durationDays)||p.durationDays<1||p.durationDays>365||!p.name||p.name.length>120)throw Error('invalid_paypal_plan');paypalMoney(p.amountMinor);
+ if(!validId(p.versionId)||!isSupportedCurrency(p.currency)||!Number.isInteger(p.durationDays)||p.durationDays<1||p.durationDays>365||!p.name||p.name.length>120)throw Error('invalid_paypal_plan');paypalMoney(p.amountMinor);
 }
 export async function createPayPalProduct(token:string,name:string,requestId:string,fetcher:typeof fetch=fetch){
  const d=await api(token,'/v1/catalogs/products','POST',fetcher,{name:name.slice(0,127),type:'SERVICE'},'prod-'+requestId);if(!validId(d.id))throw Error('invalid_paypal_product');return d.id as string;
@@ -45,7 +46,7 @@ export async function getPayPalSubscription(token:string,id:string,expect:{planI
  if(!validId(id))throw Error('invalid_paypal_subscription');return parseSubscription(await api(token,'/v1/billing/subscriptions/'+id,'GET',fetcher),{id,...expect});
 }
 export function parseMinor(m:any){
- if(!m||!['GBP','USD','EUR'].includes(m.currency_code)||typeof m.value!=='string'||!/^\d{1,12}(\.\d{1,2})?$/.test(m.value))throw Error('paypal_transaction_mismatch');
+ if(!m||!isSupportedCurrency(m.currency_code)||typeof m.value!=='string'||!/^\d{1,12}(\.\d{1,2})?$/.test(m.value))throw Error('paypal_transaction_mismatch');
  const [w,f='']=m.value.split('.');return {currency:String(m.currency_code),minor:Number(BigInt(w)*100n+BigInt(f.padEnd(2,'0')))};
 }
 // Completed payments in [from,to]. Windows are chunked so a long outage is still recovered.

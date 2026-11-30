@@ -1,11 +1,12 @@
+import {minChargeMinor} from '../domain/currency.ts';
 import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 // Smallest charge the processors accept; credit is applied only down to this floor and the remainder stays available.
 export const MIN_CHARGE_MINOR=50;
-export function creditToApply(payableMinor:number,balanceMinor:bigint){
+export function creditToApply(payableMinor:number,balanceMinor:bigint,currency?:string){
  if(!Number.isSafeInteger(payableMinor)||payableMinor<0)throw Error('invalid_amount');
- const room=BigInt(Math.max(0,payableMinor-MIN_CHARGE_MINOR));const use=balanceMinor<room?balanceMinor:room;return use>0n?use:0n;
+ const room=BigInt(Math.max(0,payableMinor-(currency?minChargeMinor(currency):MIN_CHARGE_MINOR)));const use=balanceMinor<room?balanceMinor:room;return use>0n?use:0n;
 }
 export async function creditBalance(c:Pick<PoolClient,'query'>,org:string,seller:string,customer:string,currency:string){
  const r=await c.query(`SELECT coalesce((SELECT sum(amount_minor) FROM customer_value_credits WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND currency=$4),0)
@@ -20,7 +21,7 @@ export async function issueCredit(c:Pick<PoolClient,'query'>,i:{org:string;selle
 // transaction, then recordCreditApplication() once the checkout row exists.
 export async function applyCredit(c:Pick<PoolClient,'query'>,org:string,seller:string,customer:string,currency:string,payableMinor:number){
  const direct=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",[org,seller]);if(!direct.rowCount)return {amount:payableMinor,credited:0};
- const use=creditToApply(payableMinor,await creditBalance(c,org,seller,customer,currency));return {amount:payableMinor-Number(use),credited:Number(use)};
+ const use=creditToApply(payableMinor,await creditBalance(c,org,seller,customer,currency),currency);return {amount:payableMinor-Number(use),credited:Number(use)};
 }
 export async function recordCreditApplication(c:Pick<PoolClient,'query'>,org:string,seller:string,checkout:string,customer:string,currency:string,credited:number){
  if(credited>0)await c.query('INSERT INTO customer_credit_applications(organisation_id,seller_id,checkout_id,customer_id,currency,amount_minor) VALUES($1,$2,$3,$4,$5,$6)',[org,seller,checkout,customer,currency,credited]);

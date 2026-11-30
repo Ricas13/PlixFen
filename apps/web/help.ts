@@ -6,6 +6,7 @@ const streams='How many devices can watch at the same time on one account.';
 const pw='At least 16 characters. A few random words joined together works well.';
 const code='The 6-digit code from your authenticator app. Lost your phone? Use a recovery code.';
 const L:Record<string,string>={
+ 'type a symbol or code':'Type your currency symbol (£, €, zł…) or its three-letter code (SEK). If a symbol is shared, we will ask you to choose.',
  'plan name':'The name customers see, for example "Standard".','price in minor currency units':price,'price in minor units':price,'price in minor units (e.g. 600 = £6)':price,
  'duration (days)':'How long one purchase lasts. 30 is about a month.','exact duration in days':'How long one purchase lasts, in days.',
  'simultaneous streams':streams,'streams (leave blank to inherit)':streams+' Leave blank to use the plan setting.','maximum streams per customer':streams,'exact streams (fixed) / included streams (formula)':streams,

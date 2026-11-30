@@ -1,10 +1,11 @@
+import {isSupportedCurrency} from '../domain/currency.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {billingPeriod,platformBill} from '../domain/platform-billing.ts';
 import type {PoolClient} from 'pg';
 async function operator(c:Pick<PoolClient,'query'>,id:string){if(!(await c.query('SELECT 1 FROM platform_operators WHERE user_id=$1',[id])).rowCount)throw Error('forbidden');}
 export async function configurePlatformRate(user:string,org:string,start:string,currency:string,basis:string,base:number,perCustomer:number){
- const period=billingPeriod(start);if(!['GBP','USD','EUR'].includes(currency)||!['peak','daily_average'].includes(basis)||[base,perCustomer].some(n=>!Number.isSafeInteger(n)||n<0||n>100000000))throw Error('invalid_form');
+ const period=billingPeriod(start);if(!isSupportedCurrency(currency)||!['peak','daily_average'].includes(basis)||[base,perCustomer].some(n=>!Number.isSafeInteger(n)||n<0||n>100000000))throw Error('invalid_form');
  const c=await pool.connect();try{await c.query('BEGIN');await operator(c,user);const o=await c.query('SELECT id FROM organisations WHERE id=$1 FOR UPDATE',[org]);if(!o.rowCount)throw Error('invalid_form');
  // No automatic pricing, no retroactive edits to a configured period.
  const r=await c.query('INSERT INTO platform_billing_rates(organisation_id,period_start,period_end,currency,basis,base_minor,customer_minor,configured_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING RETURNING period_start',[org,period.start,period.end,currency,basis,base,perCustomer,user]);if(!r.rowCount)throw Error('rate_locked');await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'platform.billing_rate_configured',$4)",[org,randomUUID(),user,JSON.stringify({periodStart:start,basis,currency})]);await c.query('COMMIT');

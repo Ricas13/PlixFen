@@ -1,3 +1,4 @@
+import {isSupportedCurrency} from './currency.ts';
 const base='https://api-m.sandbox.paypal.com';
 export type PayPalCredentials={merchant:string;client:string;secret:string;webhook:string};
 type Quote={id:string;amountMinor:number;currency:string};
@@ -19,7 +20,7 @@ function purchase(data:any,q:Quote,merchant:string){
 }
 export async function getPayPalOrder(token:string,id:string,fetcher:typeof fetch=fetch){if(!validId(id))throw Error('invalid_paypal_order');return api(token,'/v2/checkout/orders/'+id,'GET',fetcher);}
 export async function createPayPalOrder(c:PayPalCredentials,q:Quote,publicOrigin:string,token:string,fetcher:typeof fetch=fetch){
- if(!['GBP','USD','EUR'].includes(q.currency)||!validId(q.id))throw Error('invalid_paypal_amount');const o=origin(publicOrigin);
+ if(!isSupportedCurrency(q.currency)||!validId(q.id))throw Error('invalid_paypal_amount');const o=origin(publicOrigin);
  // Omit an explicit payee; the authenticated REST app's default receiving
  // merchant must match the configured account on authoritative GET readback.
  const data=await api(token,'/v2/checkout/orders','POST',fetcher,{intent:'CAPTURE',purchase_units:[{custom_id:q.id,amount:{currency_code:q.currency,value:paypalMoney(q.amountMinor)}}],payment_source:{paypal:{experience_context:{return_url:o+'/shop/paypal-return',cancel_url:o+'/shop/payment-return',shipping_preference:'NO_SHIPPING',user_action:'PAY_NOW'}}}},'pfc-'+q.id.replaceAll('-',''));
@@ -50,11 +51,11 @@ export async function verifyPayPalWebhookRegistration(c:PayPalCredentials,token:
 }
 
 export async function submitPayPalRefund(token:string,captureId:string,requestId:string,amountMinor:number,currency:string,fetcher:typeof fetch=fetch){
- if(!validId(captureId)||!validId(requestId)||!['GBP','USD','EUR'].includes(currency))throw Error('invalid_refund_request');
+ if(!validId(captureId)||!validId(requestId)||!isSupportedCurrency(currency))throw Error('invalid_refund_request');
  const result=await api(token,'/v2/payments/captures/'+captureId+'/refund','POST',fetcher,{amount:{currency_code:currency,value:paypalMoney(amountMinor)},custom_id:requestId},'pfr-'+requestId.replaceAll('-',''));
  if(!validId(result.id)||!['COMPLETED','PENDING'].includes(result.status)||result.amount?.currency_code!==currency||result.amount?.value!==paypalMoney(amountMinor))throw Error('refund_requires_review');return result.id as string;
 }
-function refundMoney(m:any){if(!m||!['GBP','USD','EUR'].includes(m.currency_code)||typeof m.value!=='string'||!/^\d{1,12}(\.\d{1,2})?$/.test(m.value))throw Error('refund_requires_review');const [whole,fraction='']=m.value.split('.');const minor=Number(BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0')));if(!Number.isSafeInteger(minor)||minor<=0)throw Error('refund_requires_review');return {currency:String(m.currency_code),minor};}
+function refundMoney(m:any){if(!m||!isSupportedCurrency(m.currency_code)||typeof m.value!=='string'||!/^\d{1,12}(\.\d{1,2})?$/.test(m.value))throw Error('refund_requires_review');const [whole,fraction='']=m.value.split('.');const minor=Number(BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0')));if(!Number.isSafeInteger(minor)||minor<=0)throw Error('refund_requires_review');return {currency:String(m.currency_code),minor};}
 export async function readPayPalRefund(token:string,id:string,fetcher:typeof fetch=fetch){
  if(!validId(id))throw Error('refund_requires_review');
  const r=await api(token,'/v2/payments/refunds/'+id,'GET',fetcher);if(r.id!==id||r.status!=='COMPLETED')throw Error('refund_requires_review');
