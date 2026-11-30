@@ -29,25 +29,26 @@ export async function startImpersonation(w:Who,target:{userId:string;organisatio
  const why=reason.replace(/[\u0000-\u001f\u007f<>]/g,' ').replace(/\s+/g,' ').trim();if(why.length<3||why.length>200)throw Error('reason_required');
  const t=await load(target.userId,target.organisationId,target.sellerId);if(!t||!canImpersonate(asActor(w,impersonating),t))throw Error('forbidden');
  const raw=token(),csrf=token();
- const c=await pool.connect();try{await c.query('BEGIN');
+ // The rules above are the authority. The writes then run in the system context because they touch the TARGET's organisation (a platform operator acts across organisations), which a request scoped to the operator's own organisation could not write under row-level security.
+ return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
   // The starting session must still be valid, belong to this person and not itself be an impersonation.
   const parent=await c.query('SELECT 1 FROM web_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>now() AND impersonator_user_id IS NULL FOR SHARE',[w.tokenHash,w.userId]);if(!parent.rowCount)throw Error('forbidden');
   await c.query("INSERT INTO web_sessions(token_hash,csrf_token,organisation_id,seller_id,user_id,expires_at,impersonator_user_id,parent_token_hash,impersonation_reason) VALUES($1,$2,$3,$4,$5,now()+make_interval(mins=>$6),$7,$8,$9)",[digest(raw),csrf,t.organisationId,t.sellerId,t.userId,SESSION_MINUTES,w.userId,w.tokenHash,why]);
   // Written into the target's own organisation so their administrator can see it, even when the actor is platform staff.
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'impersonation.started',$4)",[t.organisationId,randomUUID(),w.userId,JSON.stringify({targetUserId:t.userId,targetRole:t.role,byOperator:w.platformOperator,reason:why})]);
   await c.query('COMMIT');return {raw,csrf,role:t.role,email:t.email};
- }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}});
 }
 // Ends an impersonation session (by its own token) and says which session to go back to. Safe to call twice.
 export async function endImpersonation(tokenHash:string,reason:'exit'|'expired'='exit'):Promise<{parentTokenHash:string}|null>{
- const c=await pool.connect();try{await c.query('BEGIN');
+ return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
   const r=await c.query('DELETE FROM web_sessions WHERE token_hash=$1 AND impersonator_user_id IS NOT NULL RETURNING parent_token_hash,impersonator_user_id,user_id,organisation_id,seller_id',[tokenHash]);
   const row=r.rows[0];if(!row){await c.query('ROLLBACK');return null;}
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'impersonation.ended',$4)",[row.organisation_id,randomUUID(),row.impersonator_user_id,JSON.stringify({targetUserId:row.user_id,how:reason})]);
   await c.query('COMMIT');return {parentTokenHash:row.parent_token_hash as string};
- }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}});
 }
 // Whether the session we are about to return to is still a valid, ordinary (non-impersonation) session of this person.
-export async function parentStillValid(parentTokenHash:string,userId:string){return Boolean((await pool.query('SELECT 1 FROM web_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>now() AND impersonator_user_id IS NULL',[parentTokenHash,userId])).rowCount);}
+export async function parentStillValid(parentTokenHash:string,userId:string){return Boolean((await withSystem(()=>pool.query('SELECT 1 FROM web_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>now() AND impersonator_user_id IS NULL',[parentTokenHash,userId]))).rowCount);}
 // Used by the session loader.
-export async function impersonatorOf(userId:string){return (await pool.query('SELECT email FROM users WHERE id=$1',[userId])).rows[0]?.email as string|undefined;}
+export async function impersonatorOf(userId:string){return (await withSystem(()=>pool.query('SELECT email FROM users WHERE id=$1',[userId]))).rows[0]?.email as string|undefined;}
