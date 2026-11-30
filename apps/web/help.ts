@@ -44,12 +44,13 @@ const H:Record<string,string>={
 };
 const tipHtml=(t:string)=>'<span class="tip" tabindex="0" role="note" aria-label="'+esc(t)+'" data-tip="'+esc(t)+'">?</span>';
 const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ');
-export const tipFor=(label:string)=>L[norm(label)];
+// Own keys only: a label such as "constructor" or "toString" (user-chosen names can look like that) must not find a built-in object member.
+export const tipFor=(label:string)=>{const k=norm(label);return Object.hasOwn(L,k)?L[k]:undefined;};
 export function helpify(html:string){
  return html
   .replace(/(<label(?:\s[^>]*)?>)([^<]{2,100})(<(?:input|select|textarea)\b)/g,(m,a,text,b)=>{const t=tipFor(text);return t?a+text+tipHtml(t)+b:m;})
   .replace(/(<label class="check[^"]*">)(<input\b[^>]*>)\s*([^<]{2,100})(?=<|$)/g,(m,a,input,text)=>{const t=tipFor(text);return t?a+input+' '+text+tipHtml(t):m;})
-  .replace(/<h2>([^<]{2,60})<\/h2>/g,(m,text)=>{const t=H[norm(text)];return t?'<h2>'+text+tipHtml(t)+'</h2>':m;});
+  .replace(/<h2>([^<]{2,60})<\/h2>/g,(m,text)=>{const k=norm(text),t=Object.hasOwn(H,k)?H[k]:undefined;return t?'<h2>'+text+tipHtml(t)+'</h2>':m;});
 }
 export const navTips:Record<string,string>={
  '/':'Your home page with the most important numbers.','/getting-started':'A short guided setup. You can skip any step.','/inbox':'Notices and things that need your attention.','/attention':'Everything that needs you, most urgent first.','/expenses':'Record your server and licence costs to see your true profit.','/growth':'Customers, streams, plans and profit over time.','/streams':'See who is watching right now. Pause, stop or message a stream.',
