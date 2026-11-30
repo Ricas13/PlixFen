@@ -1,3 +1,4 @@
+import {minChargeMinor} from './currency.ts';
 export type Provider = 'jellyfin'|'emby'|'plex'|'silo';
 export type Role = 'admin'|'reseller'|'customer';
 export type Actor = Readonly<{id:string; organisationId:string; sellerId:string; role:Role}>;
@@ -14,6 +15,7 @@ export function eligibleServers(plan:PlanVersion, servers:readonly MediaServer[]
 }
 export function validatePlan(actor:Actor, plan:PlanVersion, servers:readonly MediaServer[], grant?:Grant):void {
  requireSeller(actor,plan);
+ if(plan.priceMinor!==0&&plan.priceMinor<minChargeMinor(plan.currency)) throw new DomainError('price_below_minimum');
  if(!plan.name.trim()||!Number.isSafeInteger(plan.priceMinor)||plan.priceMinor<0||!(/^[A-Z]{3}$/).test(plan.currency)||!positive(plan.durationDays)||!positive(plan.streams)||!plan.serverIds.length||new Set(plan.serverIds).size!==plan.serverIds.length||new Set(plan.libraryGroups).size!==plan.libraryGroups.length) throw new DomainError('invalid_plan');
  if(actor.role==='reseller'&&(!grant||grant.organisationId!==actor.organisationId||grant.sellerId!==actor.sellerId||!positive(grant.maxStreams)||plan.streams>grant.maxStreams||!plan.serverIds.every(id=>grant.serverIds.includes(id))||!plan.libraryGroups.every(id=>grant.libraryGroups.includes(id)))) throw new DomainError('forbidden_resources');
  if(!plan.serverIds.every(id=>servers.some(s=>s.id===id&&s.organisationId===plan.organisationId&&s.provider===plan.provider))) throw new DomainError('incompatible_server');

@@ -16,3 +16,13 @@ test('supported list: two-decimal currencies only, minimums from Stripe, never b
  assert.equal(currencyLabel('PLN'),'PLN · Polish złoty (zł)');assert.equal(symbolFor('EUR'),'€');
 });
 test('customer credit respects each currency minimum charge',()=>{assert.equal(creditToApply(2000,5000n,'CZK'),500n,'CZK floor is 15.00');assert.equal(creditToApply(300,290n,'GBP'),250n,'GBP keeps the 0.50 floor');assert.equal(creditToApply(300,290n),250n);});
+
+test('plan validation refuses prices no processor would accept, but allows free plans',async()=>{
+ const {validatePlan,DomainError}=await import('../packages/domain/catalogue.ts');
+ const actor={id:'u',organisationId:'o',sellerId:'s',role:'admin' as const};
+ const base:any={id:'p',organisationId:'o',sellerId:'s',name:'Plan',provider:'jellyfin',priceMinor:600,currency:'GBP',durationDays:30,billing:'recurring',streams:1,libraryGroups:[],serverIds:[],published:false};
+ const srv=[{id:'x',organisationId:'o',provider:'jellyfin',available:true,streamLimitVerified:true}] as any;
+ const tryIt=(price:number,currency:string)=>{try{validatePlan(actor,{...base,priceMinor:price,currency,serverIds:['x']},srv);return 'ok';}catch(e){return e instanceof DomainError?e.code:'other:'+(e as Error).message;}};
+ assert.equal(tryIt(10,'GBP'),'price_below_minimum');assert.equal(tryIt(49,'USD'),'price_below_minimum');assert.equal(tryIt(500,'CZK'),'price_below_minimum','5 CZK is below the 15 CZK minimum');assert.equal(tryIt(1500,'CZK'),'ok');
+ assert.equal(tryIt(0,'GBP'),'ok','a free plan is allowed');assert.equal(tryIt(50,'GBP'),'ok');
+});

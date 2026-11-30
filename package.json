@@ -13,7 +13,8 @@
     "worker": "node --experimental-strip-types apps/worker/main.ts",
     "rotate-keys": "node --experimental-strip-types apps/migrate/rotate-keys.ts",
     "certify": "node --experimental-strip-types apps/certify/main.ts",
-    "loadtest": "node --experimental-strip-types tests/load/load-test.ts"
+    "loadtest": "node --experimental-strip-types tests/load/load-test.ts",
+    "fuzz": "node tests/tools/route-fuzz.mjs"
   },
   "devDependencies": {
     "typescript": "5.8.3",

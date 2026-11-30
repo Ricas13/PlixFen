@@ -26,6 +26,9 @@ export const tenantRlsConfigured=Boolean(process.env.PG_TENANT_USER);
 const tenantPool=tenantRlsConfigured?new pg.Pool({...options,user:process.env.PG_TENANT_USER,password:process.env.PG_TENANT_PASSWORD}):systemPool;
 type AnyQuery=(...args:any[])=>Promise<any>;
 // An idle connection that the server drops (failover, restart) emits 'error'; without a listener that would crash the process.
+// Every connection runs in UTC regardless of the server's default: calendar-day intervals ('30 days') are DST-aware in a local time zone and would
+// make subscription periods 30 days +/- 1 hour, and date_trunc/::date would cut days at local midnight. (Works through poolers that reject startup options.)
+for(const p of new Set([systemPool,tenantPool]))p.on('connect',c=>{c.query("SET TIME ZONE 'UTC'").catch(()=>{});});
 for(const p of new Set([systemPool,tenantPool]))p.on('error',e=>console.warn('Idle database connection lost; the pool will reconnect:',(e as {code?:string}).code??e.name));
 // Errors that mean "the server was not reachable / was going away" (safe to retry before a statement has run, and for plain reads).
 export const transientDbError=(e:unknown)=>{const x=e as {code?:string;message?:string};return ['ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EPIPE','57P01','57P02','57P03','08000','08001','08003','08004','08006'].includes(x?.code??'')||/Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error/.test(x?.message??'');};
