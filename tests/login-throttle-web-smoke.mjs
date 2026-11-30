@@ -1,4 +1,5 @@
-// Run last against a server instance: it deliberately locks this address out of login.
+// Run last against a server instance: it deliberately locks this address out of login. The lock is stored in the database (shared by every node),
+// so it outlives a restart: clear it afterwards with  DELETE FROM rate_limits;
 import assert from 'node:assert/strict';
 const base='http://127.0.0.1:3000';
 const login=(password)=>fetch(base+'/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body:new URLSearchParams({email:'admin@example.test',password})});
