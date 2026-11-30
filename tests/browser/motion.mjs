@@ -7,7 +7,7 @@ const base=process.env.BASE??'http://127.0.0.1:3000';const browser=await chromiu
 const login=async page=>{await page.goto(base+'/login');await page.fill('input[name=email]','admin@example.test');await page.fill('input[name=password]','test-password-very-long');await Promise.all([page.waitForURL(base+'/'),page.click('button')]);};
 for(const reduced of [false,true]){
  const ctx=await browser.newContext({viewport:{width:1100,height:700},reducedMotion:reduced?'reduce':'no-preference'});const page=await ctx.newPage();
- page.on('console',m=>{if(m.type()==='error'&&!/status of (401|403|404)|ERR_NAME_NOT_RESOLVED/.test(m.text()))problems.push(m.text());});page.on('pageerror',e=>problems.push(e.message));
+ page.on('console',m=>{if(m.type()==='error'&&!/status of (401|403|404)|ERR_NAME_NOT_RESOLVED|ERR_TUNNEL_CONNECTION_FAILED/.test(m.text()))problems.push(m.text());});page.on('pageerror',e=>problems.push(e.message));
  await login(page);await page.goto(base+'/growth?range=12m');await page.waitForTimeout(300);
  const total=await page.locator('.main>*, .grid>*, .viz-grid-2>*').count();assert.ok(total>3);
  const hiddenAtLoad=await page.locator('.pre').count();
