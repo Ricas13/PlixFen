@@ -281,3 +281,4 @@ html.theming *,html.theming *::before,html.theming *::after{transition:backgroun
 .state-playing::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle;animation:pulse 2s ease-in-out infinite}
 .nav a svg,.tabbar svg{transition:transform .4s var(--spring)}.nav a:hover svg{transform:scale(1.12)}.tabbar>a[aria-current] svg{animation:pop .5s var(--spring)}
 @media(prefers-reduced-motion:reduce){html.js .pre{opacity:1;transform:none}.reveal,.state-playing::before,.tabbar>a[aria-current] svg{animation:none!important}html.theming *{transition:none!important}.kpi:hover{transform:none}}
+.export-form{display:flex;gap:10px;flex-wrap:wrap}.filters label{display:flex;gap:8px;align-items:center}
