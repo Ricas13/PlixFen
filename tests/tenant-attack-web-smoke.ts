@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {pool,migrate} from '../packages/db/connection.ts';
 // Attempts to cross tenant, role and CSRF boundaries over HTTP with real sessions. Server on :3000.
+// Sessions here start already confirmed for step-up (re-entering the password), which is tested in fusion-web-smoke.ts, so these checks reach the actions themselves.
 await migrate();
 const base='http://127.0.0.1:3000',R=()=>randomUUID(),q=(s:string,a:unknown[]=[])=>pool.query(s,a);
-const mk=async(org:string,seller:string,role:string)=>{const u=R(),raw=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');await q('INSERT INTO users(id,email) VALUES($1,$2)',[u,u+'@example.test']);await q('INSERT INTO memberships VALUES($1,$2,$3,$4)',[org,seller,u,role]);await q("INSERT INTO web_sessions VALUES($1,$2,$3,$4,$5,now()+interval '1 hour')",[createHash('sha256').update(raw).digest('hex'),csrf,org,seller,u]);return {u,cookie:'plixfen_session='+raw,csrf};};
+const mk=async(org:string,seller:string,role:string)=>{const u=R(),raw=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');await q('INSERT INTO users(id,email) VALUES($1,$2)',[u,u+'@example.test']);await q('INSERT INTO memberships VALUES($1,$2,$3,$4)',[org,seller,u,role]);await q("INSERT INTO web_sessions VALUES($1,$2,$3,$4,$5,now()+interval '1 hour')",[createHash('sha256').update(raw).digest('hex'),csrf,org,seller,u]);await q('UPDATE web_sessions SET stepped_up_at=now() WHERE user_id=$1',[u]);return {u,cookie:'plixfen_session='+raw,csrf};};
 const call=(m:string,path:string,who:{cookie:string;csrf:string}|null,fields:Record<string,string>={},opts:{origin?:string|null;csrf?:boolean}={})=>fetch(base+path,{method:m,redirect:'manual',headers:{...(who?{Cookie:who.cookie}:{}),...(m==='POST'?{'Content-Type':'application/x-www-form-urlencoded',...(opts.origin===null?{}:{Origin:opts.origin??base})}:{})},body:m==='POST'?new URLSearchParams({...(who&&opts.csrf!==false?{csrf:who.csrf}:{}),...fields}):undefined});
 const A=R(),B=R(),sa=R(),sb=R(),rsA=R(),caseB=R();
 try{

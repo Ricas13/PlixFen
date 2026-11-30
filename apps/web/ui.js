@@ -76,3 +76,6 @@ document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.c
  place();let raf=0;const upd=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(place);};
  addEventListener('scroll',upd,{passive:true});addEventListener('resize',upd);setTimeout(place,500);setTimeout(place,900);
 })();
+
+// Press / anywhere (outside a form field) to jump to search.
+addEventListener('keydown',e=>{if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target;if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;const b=document.querySelector('.searchbox input');if(b){e.preventDefault();b.focus();}});

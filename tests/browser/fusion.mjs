@@ -1,0 +1,29 @@
+// Real-browser test: search box (and the / shortcut), needs-attention page, expenses form and the step-up password prompt. Server on :3000 with bootstrap admin.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(process.env.PLAYWRIGHT_REQUIRE_FROM??'/usr/lib/node_modules/')('playwright');
+const base='http://127.0.0.1:3000',pw='test-password-very-long';const browser=await chromium.launch();const problems=[];
+const open=async o=>{const ctx=await browser.newContext(o);const page=await ctx.newPage();page.on('console',m=>{if(['error','warning'].includes(m.type())&&!/ERR_TUNNEL_CONNECTION_FAILED|status of 401|ViewTran/.test(m.text()))problems.push(m.type()+': '+m.text());});page.on('pageerror',e=>{if(!/ViewTran/.test(String(e)))problems.push('pageerror: '+e);});return {ctx,page};};
+const login=async page=>{await page.goto(base+'/login');await page.fill('input[name=email]','admin@example.test');await page.fill('input[name=password]',pw);await Promise.all([page.waitForURL(base+'/'),page.click('button')]);};
+const note='Browser test '+Date.now();
+{const {ctx,page}=await open({viewport:{width:1280,height:800}});await login(page);
+ // "/" jumps to the search box; searching a page name finds the page.
+ await page.keyboard.press('/');assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('name')),'q','/ focuses search');
+ await page.keyboard.type('expens');await Promise.all([page.waitForURL(/\/search\?q=expens/),page.keyboard.press('Enter')]);assert.ok(await page.locator('a.item',{hasText:'Expenses'}).count()>0,'page result found');
+ await page.goto(base+'/attention');assert.equal(await page.locator('h1').innerText(),'Needs attention');
+ // Expenses: add one, see it, then void it - voiding asks for the password first.
+ await page.goto(base+'/expenses');assert.equal(await page.locator('h1').innerText(),'Expenses');
+ await page.fill('input[name=amount]','12.34');await page.fill('input[name=description]',note);await Promise.all([page.waitForURL(/msg=added/),page.click('form[action="/expenses/add"] button')]);
+ assert.ok((await page.locator('.item',{hasText:note}).count())===1,'expense listed');
+ const item=page.locator('.item',{hasText:note});await item.locator('summary').click();await Promise.all([page.waitForSelector('input[name=confirm_password]'),item.locator('button',{hasText:'Yes, void it'}).click()]);
+ assert.ok(await page.locator('h1',{hasText:'Confirm it is you'}).count()===1,'password prompt shown');
+ await page.fill('input[name=confirm_password]','not the password');await page.click('button:has-text("Confirm and continue")');await page.waitForSelector('[role=alert]');assert.ok((await page.locator('[role=alert]').innerText()).includes('did not match'));
+ await page.fill('input[name=confirm_password]',pw);await Promise.all([page.waitForURL(/msg=voided/),page.click('button:has-text("Confirm and continue")')]);
+ assert.ok((await page.locator('.item.voided',{hasText:note}).count())===1,'expense voided after confirmation');
+ await ctx.close();}
+// Mobile: the search box sits under the title bar, nothing overflows sideways.
+{const {ctx,page}=await open({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true});await login(page);
+ for(const p of ['/','/expenses','/attention','/search?q=test']){await page.goto(base+p);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow on '+p);}
+ await page.goto(base+'/expenses');assert.equal(await page.locator('.searchbox input').isVisible(),true,'search visible on mobile');
+ await page.screenshot({path:(process.env.SHOT_DIR??'/tmp')+'/expenses-mobile.png',fullPage:true});await ctx.close();}
+await browser.close();assert.deepEqual(problems,[],'no console problems');console.log('Fusion browser checks passed');

@@ -50,6 +50,7 @@ jobs:
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/registration.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/onboarding.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/motion.mjs
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/fusion.mjs
           node tests/login-throttle-web-smoke.mjs
           # The throttle now lives in the database, so clear the lock this test deliberately created before later steps sign in from the same address.
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
@@ -77,10 +78,12 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/seller-smtp-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/ops-alerts-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/exports-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/fusion-db-smoke.ts
           docker compose exec -T -e LOAD_SCALE=0.1 app node --experimental-strip-types tests/load/load-test.ts --enforce
           docker compose exec -T app node tests/ha-smoke.mjs
           docker compose exec -T app node --experimental-strip-types tests/analytics-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/fusion-web-smoke.ts
           docker compose exec -T app node tests/disconnect-smoke.mjs
           docker compose exec -T -e FUZZ_ROUNDS=2 app node tests/tools/route-fuzz.mjs
           docker compose exec -T app node tests/tools/xss-crawl.mjs
@@ -127,6 +130,7 @@ jobs:
           # Authenticated workflows with tenant requests running under row-level security.
           node tests/rls-web-smoke.mjs
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/fusion-web-smoke.ts
       - if: failure()
         run: docker compose logs
       - if: always()
