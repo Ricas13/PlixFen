@@ -21,6 +21,14 @@ const note='Browser test '+Date.now();
  await page.fill('input[name=confirm_password]',pw);await Promise.all([page.waitForURL(/msg=voided/),page.click('button:has-text("Confirm and continue")')]);
  assert.ok((await page.locator('.item.voided',{hasText:note}).count())===1,'expense voided after confirmation');
  await ctx.close();}
+// Layout sanity (regressions found in a visual review): short pages start at the top, list rows are not boxed cards, no stray chart tooltip, full menu fits.
+{const {ctx,page}=await open({viewport:{width:1360,height:860}});await login(page);
+ await page.goto(base+'/attention');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>document.querySelector('.top').getBoundingClientRect().top<8),'short page is not vertically centred');
+ await page.goto(base+'/servers');await page.waitForTimeout(700);const row=await page.evaluate(()=>{const i=document.querySelector('.list .item');if(!i)return null;const c=getComputedStyle(i);return {shadow:c.boxShadow,side:c.borderLeftWidth};});if(row)assert.deepEqual(row,{shadow:'none',side:'0px'},'list rows are plain divided rows');
+ await page.goto(base+'/growth');await page.waitForTimeout(700);assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.gv-tip')].filter(t=>t.getBoundingClientRect().width>0).length),0,'no stray chart tooltip');
+ await page.goto(base+'/security');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>{const w=[...document.querySelectorAll('.main .card')].map(c=>Math.round(c.getBoundingClientRect().width));return w.length>1&&Math.max(...w)-Math.min(...w)<=2;}),'stacked cards have the same width');
+ await page.goto(base+'/');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>{const n=document.querySelector('.nav');return n.scrollHeight<=n.clientHeight+1;}),'every menu item fits without scrolling');
+ await ctx.close();}
 // Mobile: the search box sits under the title bar, nothing overflows sideways.
 {const {ctx,page}=await open({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true});await login(page);
  for(const p of ['/','/expenses','/attention','/search?q=test']){await page.goto(base+p);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no horizontal overflow on '+p);}
