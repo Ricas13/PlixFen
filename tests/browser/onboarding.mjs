@@ -16,7 +16,10 @@ let st=await steps(ap);const firstOpen=st.find(x=>x.cls.includes('open'));assert
 // Show me → coachmark for that step on its own page; the spotlight surrounds a real element when the target is not the whole page.
 const showHref=await ap.locator('.guide-step.current a:has-text("Show me")').getAttribute('href');await ap.locator('.guide-step.current a:has-text("Show me")').click();await ap.waitForURL(new RegExp(showHref.replace(/[?]/g,'\\?')));
 await ap.waitForSelector('.coach');assert.equal((await ap.locator('.coach h3').innerText()).trim(),firstOpen.text.replace(/\s*Optional$/,'').trim());await ap.waitForTimeout(1000);
-if(await ap.locator('.coach-spot').count()){const spot=await ap.locator('.coach-spot').boundingBox();const sel=await ap.locator('.coach').getAttribute('data-target');const target=await ap.evaluate(sel=>{for(const x of sel.split(/,(?![^\[]*\])/)){const e=document.querySelector('main '+x.trim())||document.querySelector(x.trim());if(e){const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}}return null;},sel);assert.ok(target&&spot.x<=target.x+2&&spot.x+spot.width>=target.x+target.w-2&&spot.y<=target.y+2&&spot.y+spot.height>=target.y+target.h-2,'spotlight surrounds the target element');}
+if(await ap.locator('.coach-spot').count()){const sel=await ap.locator('.coach').getAttribute('data-target');
+ // The spotlight follows a smooth scroll, so wait (up to 6 s) for it to settle around the target rather than sampling once.
+ const surrounds=async()=>{const spot=await ap.locator('.coach-spot').boundingBox();const target=await ap.evaluate(sel=>{for(const x of sel.split(/,(?![^\[]*\])/)){const e=document.querySelector('main '+x.trim())||document.querySelector(x.trim());if(e){const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}}return null;},sel);return Boolean(target&&spot&&spot.x<=target.x+2&&spot.x+spot.width>=target.x+target.w-2&&spot.y<=target.y+2&&spot.y+spot.height>=target.y+target.h-2);};
+ let ok=false;for(let i=0;i<30&&!ok;i++){ok=await surrounds();if(!ok)await ap.waitForTimeout(200);}assert.ok(ok,'spotlight surrounds the target element');}
 await ap.screenshot({path:(process.env.SHOT_DIR??'/tmp')+'/onboarding-coach.png'});
 // Doing a step ticks it off by itself (when the library step is still open we really do it).
 await ap.goto(base+'/');st=await steps(ap);

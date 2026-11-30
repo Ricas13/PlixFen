@@ -29,6 +29,15 @@ const note='Browser test '+Date.now();
  await page.goto(base+'/security');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>{const w=[...document.querySelectorAll('.main .card')].map(c=>Math.round(c.getBoundingClientRect().width));return w.length>1&&Math.max(...w)-Math.min(...w)<=2;}),'stacked cards have the same width');
  await page.goto(base+'/');await page.waitForTimeout(700);assert.ok(await page.evaluate(()=>{const n=document.querySelector('.nav');return n.scrollHeight<=n.clientHeight+1;}),'every menu item fits without scrolling');
  await ctx.close();}
+// Glass background and coloured icon badges.
+{const {ctx,page}=await open({viewport:{width:1360,height:860}});await login(page);await page.goto(base+'/plans');await page.waitForTimeout(500);
+ const info=await page.evaluate(()=>{const o=document.querySelector('.orbs'),i=[...document.querySelectorAll('.orbs i')];return {orbs:i.length,pe:getComputedStyle(o).pointerEvents,anim:getComputedStyle(i[0]).animationName,badge:Boolean(document.querySelector('.main>h1 .ico svg')),navBadges:document.querySelectorAll('.nav a .ico').length,h1:document.querySelector('h1').innerText.trim()};});
+ assert.ok(info.orbs>=3,'orbs present');assert.equal(info.pe,'none','orbs never block clicks');assert.notEqual(info.anim,'none','orbs drift on laptops');assert.ok(info.badge,'page title has a coloured icon');assert.ok(info.navBadges>=10,'menu items have coloured icons');assert.equal(info.h1,'Subscription plans','title text is unchanged');
+ const colours=await page.evaluate(()=>new Set([...document.querySelectorAll('.nav a .ico')].map(e=>getComputedStyle(e).backgroundImage)).size);assert.ok(colours>=6,'sections use different colours');await ctx.close();}
+{const {ctx,page}=await open({viewport:{width:390,height:844},isMobile:true,hasTouch:true});await login(page);await page.waitForTimeout(400);
+ assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.orbs i')).animationName),'none','orbs are static on phones');await ctx.close();}
+{const {ctx,page}=await open({viewport:{width:1360,height:860},reducedMotion:'reduce'});await login(page);await page.waitForTimeout(400);
+ assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.orbs i')).animationName),'none','orbs are still with reduced motion');await ctx.close();}
 // Text scales with the user's text-size setting (sizes are in rem): raising the root size by 25% grows body text and labels by 25% (titles are fluid, so they grow too).
 {const {ctx,page}=await open({viewport:{width:1360,height:860}});await login(page);await page.goto(base+'/plans');await page.waitForTimeout(500);
  const sizes=()=>page.evaluate(()=>({h1:parseFloat(getComputedStyle(document.querySelector('.main>h1')).fontSize),body:parseFloat(getComputedStyle(document.body).fontSize),label:parseFloat(getComputedStyle(document.querySelector('label')).fontSize)}));
