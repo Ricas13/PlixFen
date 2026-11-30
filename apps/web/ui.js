@@ -10,6 +10,20 @@
  document.addEventListener('focusin',e=>{const el=e.target.closest&&e.target.closest('[data-tip]');if(el)place(el);});
  document.addEventListener('focusout',hide);document.addEventListener('keydown',e=>{if(e.key==='Escape')hide();});document.addEventListener('scroll',()=>{if(!cur)return;const r=cur.getBoundingClientRect();if(r.bottom<0||r.top>innerHeight)hide();else place(cur);},{passive:true,capture:true});
  document.addEventListener('pointerdown',e=>{const el=e.target.closest&&e.target.closest('.tip');if(el&&e.pointerType==='touch'){e.preventDefault();cur===el?hide():(el.focus(),place(el));}else if(!e.target.closest('[data-tip]'))hide();});
+ // Motion polish (skipped entirely for people who ask for reduced motion).
+ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ if(!reduceMotion&&'IntersectionObserver' in window){
+  const vh=innerHeight;
+  const countUp=el=>{const t=el.textContent.trim(),m=t.match(/^([^\d-]*)(-?[\d,]*\.?\d+)(.*)$/);if(!m)return;const target=parseFloat(m[2].replace(/,/g,''));if(!isFinite(target)||target===0||Math.abs(target)>1e12)return;const dec=(m[2].split('.')[1]||'').length,grp=m[2].includes(',');
+   const start=performance.now(),dur=900,fmt=v=>(grp||Math.abs(target)>=1000?v.toLocaleString('en-GB',{minimumFractionDigits:dec,maximumFractionDigits:dec}):v.toFixed(dec));
+   const tick=now=>{const k=Math.min(1,(now-start)/dur),e=1-Math.pow(1-k,3);el.textContent=m[1]+fmt(target*e)+m[3];if(k<1)requestAnimationFrame(tick);else el.textContent=t;};requestAnimationFrame(tick);};
+  const reveal=document.querySelectorAll('.main>*:not(h1):not(.top):not(.banner), .grid>*, .viz-grid-2>*, .stream, .table-wrap tbody tr, .gv-toprow');
+  const io=new IntersectionObserver(entries=>{let n=0;for(const e of entries){if(!e.isIntersecting)continue;const el=e.target;io.unobserve(el);const d=Math.min(n++*60,360);el.style.animationDelay=d+'ms';el.classList.remove('pre');el.classList.add('reveal');if(el.matches('.stat'))countUp(el);el.querySelectorAll&&el.querySelectorAll('.stat').forEach(countUp);}},{rootMargin:'0px 0px -6% 0px',threshold:0.05});
+  reveal.forEach(el=>{const r=el.getBoundingClientRect();if(r.top>vh*0.92){el.classList.add('pre');io.observe(el);}});
+  document.querySelectorAll('.stat').forEach(el=>{if(!el.closest('.pre'))countUp(el);});
+  setTimeout(()=>document.querySelectorAll('.pre').forEach(el=>{el.classList.remove('pre');}),5000);
+ }
+
  // Growth charts: staggered bar growth and a hover crosshair with a readout.
  document.querySelectorAll('.gv-bar').forEach((b,i)=>{b.style.animationDelay=Math.min(i*30,600)+'ms';});
  document.querySelectorAll('.gv-line').forEach(l=>{l.style.strokeDasharray='1';l.style.strokeDashoffset='1';l.getBoundingClientRect();l.style.transition='stroke-dashoffset 1.2s cubic-bezier(.32,.72,0,1)';requestAnimationFrame(()=>{l.style.strokeDashoffset='0';});});
@@ -30,7 +44,7 @@
  const host=document.querySelector('.top')||document.querySelector('.shop-top');
  if(host){const b=document.createElement('button');b.type='button';b.className='theme-toggle';b.style.marginLeft='auto';
   const label=()=>{b.textContent=isLight()?'☾ Dark':'☀ Light';b.setAttribute('aria-label',isLight()?'Switch to dark theme':'Switch to light theme');};label();
-  b.addEventListener('click',()=>{if(isLight())root.removeAttribute('data-theme');else root.setAttribute('data-theme','light');try{localStorage.setItem('pf-theme',isLight()?'light':'dark');}catch(e){}label();});host.appendChild(b);}
+  b.addEventListener('click',()=>{root.classList.add('theming');setTimeout(()=>root.classList.remove('theming'),450);if(isLight())root.removeAttribute('data-theme');else root.setAttribute('data-theme','light');try{localStorage.setItem('pf-theme',isLight()?'light':'dark');}catch(e){}label();});host.appendChild(b);}
  const h1=document.querySelector('.main h1'),top=document.querySelector('.top');
  if(top&&h1){const t=document.createElement('span');t.className='top-title';t.textContent=h1.textContent;top.appendChild(t);
   if('IntersectionObserver' in window)new IntersectionObserver(([e])=>document.body.classList.toggle('title-hidden',!e.isIntersecting),{rootMargin:'-60px 0px 0px 0px'}).observe(h1);}

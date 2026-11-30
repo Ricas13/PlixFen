@@ -258,9 +258,9 @@ html:not(.js) .tip:hover::after,html:not(.js) .tip:focus::after{content:attr(dat
 @media(prefers-reduced-motion:reduce){.gv-bar,.gv-area{animation:none}.gv-line{transition:none!important}}
 /* Customer access card */
 .access{display:grid;gap:8px;margin:6px 0 20px}.access-top{display:flex;align-items:center;gap:10px;font-size:17px}.access .dot{width:12px;height:12px;border-radius:50%;background:var(--muted)}
-.access.on .dot{background:var(--good);box-shadow:0 0 0 5px color-mix(in srgb,var(--good) 25%,transparent);animation:pulse 2.4s ease-in-out infinite}.access.off .dot{background:#ffb340}
+.access.on .dot{background:var(--good);box-shadow:0 0 0 5px color-mix(in srgb,var(--good) 25%,transparent);animation:ring 2.4s ease-in-out infinite}.access.off .dot{background:#ffb340}
 .access-plan{font-size:26px;font-weight:700;letter-spacing:-.03em;margin:0}.access-chips{display:flex;gap:8px;flex-wrap:wrap}.access p{margin:0}
-@keyframes pulse{50%{box-shadow:0 0 0 9px transparent}}
+@keyframes ring{50%{box-shadow:0 0 0 9px transparent}}
 @media(max-width:760px){.grid.kpis{grid-template-columns:1fr 1fr}.kpi .stat{font-size:24px}}
 
 /* fixes: tips inside form labels, nested glass, hidden SVG parts, mobile KPI grid */
@@ -269,3 +269,15 @@ html:not(.js) .tip:hover::after,html:not(.js) .tip:focus::after{content:attr(dat
 .gv-dot[hidden],.gv-cross[hidden]{display:none}
 @media(max-width:760px){.grid.kpis{grid-template-columns:1fr 1fr!important}.kpi{padding:14px}.kpi .stat{font-size:22px}}
 .stream-actions{margin-top:14px}
+
+/* ===== Motion polish ===== */
+html.js .pre{opacity:0;transform:translateY(18px);animation:none!important}
+.reveal{animation:rise .65s var(--ease-ios) both}
+html.theming *,html.theming *::before,html.theming *::after{transition:background-color .4s var(--ease-ios),color .4s var(--ease-ios),border-color .4s var(--ease-ios),box-shadow .4s var(--ease-ios)!important}
+.kpi,.stream,.gv-toprow{transition:transform .45s var(--ease-ios),box-shadow .45s var(--ease-ios),background .25s var(--ease-ios)}
+.kpi:hover{transform:translateY(-3px);box-shadow:0 18px 44px #0007,inset 0 1px 0 var(--glass-hi)}
+.stream:hover{background:color-mix(in srgb,var(--text) 3%,transparent)}
+.table-wrap tbody tr{transition:background .2s var(--ease-ios)}.table-wrap tbody tr:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
+.state-playing::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle;animation:pulse 2s ease-in-out infinite}
+.nav a svg,.tabbar svg{transition:transform .4s var(--spring)}.nav a:hover svg{transform:scale(1.12)}.tabbar>a[aria-current] svg{animation:pop .5s var(--spring)}
+@media(prefers-reduced-motion:reduce){html.js .pre{opacity:1;transform:none}.reveal,.state-playing::before,.tabbar>a[aria-current] svg{animation:none!important}html.theming *{transition:none!important}.kpi:hover{transform:none}}

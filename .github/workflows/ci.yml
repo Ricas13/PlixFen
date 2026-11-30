@@ -49,6 +49,7 @@ jobs:
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/ios.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/registration.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/onboarding.mjs
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/motion.mjs
           node tests/login-throttle-web-smoke.mjs
           # The throttle now lives in the database, so clear the lock this test deliberately created before later steps sign in from the same address.
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
