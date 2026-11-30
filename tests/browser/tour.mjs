@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
-import pg from 'pg';
 import {spawnSync} from 'node:child_process';
 const {chromium}=createRequire(process.env.PLAYWRIGHT_REQUIRE_FROM??'/usr/lib/node_modules/')('playwright');
 const base='http://127.0.0.1:3000',shots=process.env.SHOT_DIR??'/tmp';
 // SQL runs through TOUR_SQL (a psql command, e.g. "docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen" in CI) or a direct connection (PG* variables).
 // Every value interpolated below is a UUID or hex string generated here, never user input.
-const viaCmd=process.env.TOUR_SQL;const db=viaCmd?null:new pg.Client({host:process.env.PGHOST,user:process.env.PGUSER,password:process.env.PGPASSWORD,database:process.env.PGDATABASE??'plixfen'});if(db)await db.connect();
+const viaCmd=process.env.TOUR_SQL;const pg=viaCmd?null:(await import('pg')).default; // only needed for a direct connection; the CI runner has no node_modules
+const db=viaCmd?null:new pg.Client({host:process.env.PGHOST,user:process.env.PGUSER,password:process.env.PGPASSWORD,database:process.env.PGDATABASE??'plixfen'});if(db)await db.connect();
 const q=async sql=>{if(!viaCmd)return db.query(sql);const [cmd,...args]=viaCmd.split(' ');const r=spawnSync(cmd,[...args,'-c',sql],{encoding:'utf8'});if(r.status!==0){const e=new Error(r.stderr);e.code=/permission denied/.test(r.stderr)?'42501':/violates foreign key/.test(r.stderr)?'23503':'';throw e;}return r;};
 const R=()=>randomUUID();
 const mkWorkspace=async()=>{const org=R(),seller=R(),u=R(),raw=randomBytes(32).toString('hex'),th=createHash('sha256').update(raw).digest('hex'),csrf=randomBytes(32).toString('hex');
