@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {pool,withTenant} from './connection.ts';
-export type ActivityEvent={organisationId:string;sellerId:string;userId:string;role:string;method:string;path:string;status:number;address?:string;userAgent?:string};
+export type ActivityEvent={impersonatorId?:string;organisationId:string;sellerId:string;userId:string;role:string;method:string;path:string;status:number;address?:string;userAgent?:string};
 const uuid=/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 // Identifiers are replaced so routes group together and nothing identifying leaks through the path.
 export function normaliseRoute(path:string){return path.split('?')[0]!.replace(uuid,':id').replace(/\/\d{1,12}(?=\/|$)/g,'/:n').replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g,'/:token').slice(0,160)||'/';}
@@ -9,7 +9,7 @@ export const ignoredRoute=(path:string)=>/^\/(styles\.css|ui\.js|theme\.js|healt
 export async function recordActivity(e:ActivityEvent){
  if((e.method!=='GET'&&e.method!=='POST')||ignoredRoute(e.path.split('?')[0]!))return;
  await withTenant(e.organisationId,async()=>{
-  await pool.query('INSERT INTO portal_activity(organisation_id,id,seller_id,user_id,role,method,route,status,address,user_agent) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[e.organisationId,randomUUID(),e.sellerId,e.userId,e.role,e.method,normaliseRoute(e.path),e.status,e.address?.slice(0,45)??null,(e.userAgent??'').replace(/[\u0000-\u001f]/g,' ').slice(0,160)||null]);
+  await pool.query('INSERT INTO portal_activity(organisation_id,id,seller_id,user_id,role,method,route,status,address,user_agent,impersonator_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[e.organisationId,randomUUID(),e.sellerId,e.userId,e.role,e.method,normaliseRoute(e.path),e.status,e.address?.slice(0,45)??null,(e.userAgent??'').replace(/[\u0000-\u001f]/g,' ').slice(0,160)||null,e.impersonatorId??null]);
   // Retention: occasionally prune this workspace's old rows (cheap, index-backed).
   if(Math.random()<0.01)await pool.query("DELETE FROM portal_activity WHERE organisation_id=$1 AND created_at<now()-make_interval(days=>$2)",[e.organisationId,Math.min(Math.max(Number(process.env.ACTIVITY_RETENTION_DAYS??90)||90,7),730)]);
  });

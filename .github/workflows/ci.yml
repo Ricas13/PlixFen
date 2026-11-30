@@ -50,6 +50,7 @@ jobs:
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/registration.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/onboarding.mjs
           TOUR_SQL="docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen" PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/tour.mjs
+          TOUR_SQL="docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen" PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/impersonation.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/motion.mjs
           PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/fusion.mjs
           node tests/login-throttle-web-smoke.mjs
@@ -92,6 +93,7 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/fusion-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/workflows-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/impersonation-web-smoke.ts
           docker compose exec -T app node tests/disconnect-smoke.mjs
           docker compose exec -T -e FUZZ_ROUNDS=2 app node tests/tools/route-fuzz.mjs
           docker compose exec -T app node tests/tools/xss-crawl.mjs
@@ -139,6 +141,7 @@ jobs:
           node tests/rls-web-smoke.mjs
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/fusion-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/impersonation-web-smoke.ts
       - if: failure()
         run: docker compose logs
       - if: always()

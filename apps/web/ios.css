@@ -418,3 +418,14 @@ body:has(.orbs)::before{display:none}
 :root:not([data-theme=light]) .coach-shade{background:rgba(0,0,0,.62)}
 .confirm-pop.wide{min-width:min(360px,calc(100vw - 48px))}
 .item.repair{align-items:flex-start;flex-wrap:wrap;gap:10px 16px}.item.repair>div:first-child{flex:1 1 320px;min-width:0}.item.repair p{margin:2px 0}.repair-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* Impersonation: an unmissable bar on every page while acting as someone else */
+.acting-bar{position:sticky;top:0;z-index:90;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 16px;background:#ff9f0a;color:#1a1100;font-size:.8125rem;line-height:1.35}
+.acting-bar form{margin:0}.acting-bar .button{background:#1a1100;color:#fff;box-shadow:none;padding:6px 12px;border-radius:10px;font-size:.8125rem}
+:where(:root:not([data-theme=light])) .acting-bar .button{color:#fff}
+body:has(.acting-bar) .top{top:44px}@media(max-width:760px){body:has(.acting-bar) .top{top:76px}}
+
+/* Impersonation: an unmissable bar on every page while acting as someone else */
+.acting-bar{position:sticky;top:0;z-index:90;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 16px;background:#ff9f0a;color:#1a1100;font-size:.8125rem;line-height:1.35}
+.acting-bar form{margin:0}.acting-bar .button{background:#1a1100;color:#fff;box-shadow:none;padding:6px 12px;border-radius:10px;font-size:.8125rem}
+body:has(.acting-bar) .top{top:44px}@media(max-width:760px){body:has(.acting-bar) .top{top:76px}}
