@@ -20,7 +20,7 @@ export function canImpersonate(a:Actor,t:Target):boolean{
 //  - take personal data out in bulk (exports, the data download)
 // Plain support work (viewing, plans, streams, replying to the customer's own inbox) stays possible.
 const blockedExact=new Set(['/account/delete','/terms/accept','/credentials/reveal','/switch','/impersonate/start','/step-up','/invite','/join','/trials/start','/customers/erase','/resellers']);
-const blockedPrefix=['/security/','/checkout/','/recurring/','/changes/','/payments/','/funding/','/forgot-password','/reset-password','/notifications/','/email/','/domains/','/storefront/','/grants/','/repairs/','/import/','/promotions/','/resellers/','/refund-cases/','/platform/','/onboarding/'];
+const blockedPrefix=['/security/','/checkout/','/recurring/','/changes/','/payments/','/funding/','/forgot-password','/reset-password','/notifications/','/email/','/domains/','/storefront/','/broadcasts/','/templates/','/support/','/grants/','/repairs/','/import/','/promotions/','/resellers/','/refund-cases/','/platform/','/onboarding/'];
 export const blockedWhileImpersonating=(method:string,path:string)=>method==='POST'&&(blockedExact.has(path)||blockedPrefix.some(p=>path.startsWith(p)));
 // Downloads of personal data in bulk are refused as well (they are GET requests).
 export const blockedGetWhileImpersonating=(path:string)=>path.startsWith('/exports/')||path==='/account/export.json';

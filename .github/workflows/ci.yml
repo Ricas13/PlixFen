@@ -89,6 +89,7 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/impersonation-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/config-check-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/seller-tax-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/broadcast-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/access-explain-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/diagnostics-sharing-db-smoke.ts
           docker compose exec -T -e LOAD_SCALE=0.1 app node --experimental-strip-types tests/load/load-test.ts --enforce
@@ -100,6 +101,7 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/impersonation-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/security-review-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/support-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/broadcast-web-smoke.ts
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
           docker compose exec -T app node --experimental-strip-types tests/journeys-web-smoke.ts
           docker compose exec -T app node tests/disconnect-smoke.mjs
@@ -152,6 +154,7 @@ jobs:
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/impersonation-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/security-review-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/support-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/broadcast-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/journeys-web-smoke.ts
       - if: failure()

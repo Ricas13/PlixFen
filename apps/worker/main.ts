@@ -2,6 +2,7 @@ import {pushRecurringPlanChanges} from '../../packages/db/recurring.ts';
 import {repriceMembershipContracts} from '../../packages/db/wholesale-recurring.ts';
 import {runDunning} from '../../packages/db/platform-invoicing.ts';
 import {queueLifecycleNotices,deliverCustomerEmails} from '../../packages/db/inbox.ts';
+import {processBroadcasts} from '../../packages/db/broadcasts.ts';
 import {reconcileAllMerchants} from '../../packages/db/reconciliation.ts';
 import {reconcileOpenPayPalContracts} from '../../packages/db/paypal-recurring.ts';
 import {refreshSeerrAccounts,enforceSeerrEntitlements} from '../../packages/db/seerr.ts';
@@ -41,7 +42,7 @@ async function sweep(){
  await guarded('platform-dunning',()=>runDunning());
  if(process.env.ENABLE_STRIPE_TEST_CHECKOUT==='true'&&process.env.STRIPE_TEST_SECRET_KEY)await guarded('recurring-plan-changes',()=>pushRecurringPlanChanges(process.env.STRIPE_TEST_SECRET_KEY!));
  if(process.env.ENABLE_STRIPE_TEST_CHECKOUT==='true'&&process.env.STRIPE_TEST_SECRET_KEY)await guarded('membership-repricing',()=>repriceMembershipContracts(process.env.STRIPE_TEST_SECRET_KEY!));
- await guarded('lifecycle-notices',()=>queueLifecycleNotices());await guarded('customer-email',()=>deliverCustomerEmails());
+ await guarded('lifecycle-notices',()=>queueLifecycleNotices());await guarded('customer-email',()=>deliverCustomerEmails());await guarded('broadcasts',()=>processBroadcasts());
  await guarded('financial-reconciliation',()=>reconcileAllMerchants({stripeKey:process.env.STRIPE_TEST_SECRET_KEY||undefined}));
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
