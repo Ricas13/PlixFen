@@ -33,7 +33,7 @@ export async function grantAccess(a:Actor,f:GrantInput){
    const w=grantWindow(new Date(existing.rows[0].period_end),days);start=w.start;end=w.end;
    await c.query("UPDATE commercial_subscriptions SET state='paid',period_end=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,sub,end]);
   }else{sub=randomUUID();const w=grantWindow(null,days);start=w.start;end=w.end;
-   await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) SELECT $1,$2,$3,$4,v.id,v.provider,$6,'paid',$7,$8,$9,$10 FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$5",[a.organisationId,a.sellerId,sub,f.customerId,f.versionId,f.serverId,start,end,kind==='payment'?amount:0,currency??product.currency]);
+   await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) SELECT $1,$2,$3,$4,v.id,v.provider,$6,'paid',$7,$8,$9,$10 FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$5",[a.organisationId,a.sellerId,sub,f.customerId,f.versionId,f.serverId,start,end,product.priceMinor,product.currency]);
   }
   const id=randomUUID();
   await c.query('INSERT INTO manual_grants(organisation_id,seller_id,id,customer_id,subscription_id,kind,method,days,starts_at,ends_at,amount_minor,currency,note,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',[a.organisationId,a.sellerId,id,f.customerId,sub,kind,method,days,start,end,amount,currency,f.note.trim(),a.userId]);

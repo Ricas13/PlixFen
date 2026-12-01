@@ -11,7 +11,7 @@ try{
  const opts=await grantOptions(A.actor);assert.equal(opts.length,1);assert.match(opts[0]!.label,/Standard HD · London/);
  // ---- cash payment: a normal subscription, provisioned like any paid one
  const g1=await grantAccess(A.actor,input(A,{days:'30',kind:'payment',method:'cash',amount:'12.50',currency:'GBP',note:'paid in person'}));
- const s1=(await q('SELECT state,period_end,price_minor FROM commercial_subscriptions WHERE id=$1',[g1.subscriptionId])).rows[0];assert.equal(s1.state,'paid');assert.equal(s1.price_minor,'1250');
+ const s1=(await q('SELECT state,period_end,price_minor FROM commercial_subscriptions WHERE id=$1',[g1.subscriptionId])).rows[0];assert.equal(s1.state,'paid');assert.equal(s1.price_minor,'600','the contract keeps the plan price');assert.equal((await q('SELECT amount_minor::text AS a FROM manual_grants WHERE subscription_id=$1 AND kind=$2',[g1.subscriptionId,'payment'])).rows[0].a,'1250','the amount actually received is in the ledger');
  const days=(new Date(s1.period_end).getTime()-Date.now())/86400000;assert.ok(days>29.9&&days<30.1,'30 days from now');
  assert.equal((await resolveDesiredAccess(A.org,A.seller,g1.subscriptionId)).policy.enabled,true,'access is switched on');
  assert.equal((await q("SELECT count(*)::int AS n FROM provider_jobs WHERE organisation_id=$1 AND operation_key LIKE 'manual-grant:%'",[A.org])).rows[0].n,1,'a provisioning job is queued');

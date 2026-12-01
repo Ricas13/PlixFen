@@ -19,8 +19,13 @@ export async function resolveException(a:Actor,id:string,note:string){
 }
 // Repair for a payment we could not match: give the right customer the plan for the days they paid for. Uses the manual-payment ledger so the money counts in profit.
 export async function assignUnmatched(a:Actor,id:string,f:{customerId:string;versionId:string;serverId:string;days:string}){
- await requireStaff(a);const e=(await pool.query("SELECT * FROM payment_exceptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='open' AND kind='unmatched'",[a.organisationId,a.sellerId,id])).rows[0];if(!e)throw Error('exception_not_found');
- const out=await grantAccess(a,{customerId:f.customerId,versionId:f.versionId,serverId:f.serverId,days:f.days,kind:'payment',method:'other',amount:(Number(e.amount_minor)/100).toFixed(2),currency:e.currency,note:('Processor payment '+e.external_payment_id).slice(0,200)});
- await pool.query("UPDATE payment_exceptions SET state='resolved',resolved_at=now(),resolved_by=$4,resolution=$5,customer_id=$6,subscription_id=$7 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,id,a.userId,'Access given to the customer',f.customerId,out.subscriptionId]);
+ await requireStaff(a);
+ // Claim the payment first, in one atomic step, so two repairs at once (or a repeat after a crash) can never credit the same money twice. If the grant then fails, it is handed back.
+ // A crash between the two steps leaves the payment "resolved" with no access granted: that under-credits (safe, visible in the ledger) instead of crediting twice.
+ const e=(await pool.query("UPDATE payment_exceptions SET state='resolved',resolved_at=now(),resolved_by=$4,resolution='Being assigned' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='open' AND kind='unmatched' RETURNING *",[a.organisationId,a.sellerId,id,a.userId])).rows[0];if(!e)throw Error('exception_not_found');
+ let out;try{
+  out=await grantAccess(a,{customerId:f.customerId,versionId:f.versionId,serverId:f.serverId,days:f.days,kind:'payment',method:'other',amount:(Number(e.amount_minor)/100).toFixed(2),currency:e.currency,note:('Processor payment '+e.external_payment_id).slice(0,200)});
+ }catch(err){await pool.query("UPDATE payment_exceptions SET state='open',resolved_at=NULL,resolved_by=NULL,resolution=NULL WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,id]);throw err;}
+ await pool.query("UPDATE payment_exceptions SET resolution=$4,customer_id=$5,subscription_id=$6 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,id,'Access given to the customer',f.customerId,out.subscriptionId]);
  return out;
 }

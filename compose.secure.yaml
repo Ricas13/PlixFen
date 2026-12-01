@@ -28,6 +28,7 @@ services:
       PG_TENANT_USER: plixfen_runtime
       PG_TENANT_PASSWORD: "${PG_RUNTIME_PASSWORD:?Set a separate runtime password}"
       PG_RUNTIME_ROLE: "true"
+      REQUIRE_TENANT_RLS: "true"
     depends_on:
       migrator:
         condition: service_completed_successfully
@@ -36,6 +37,7 @@ services:
       PGUSER: plixfen_system
       PGPASSWORD: "${PG_SYSTEM_PASSWORD:?Set a separate system password}"
       PG_RUNTIME_ROLE: "true"
+      REQUIRE_TENANT_RLS: "true"
     depends_on:
       migrator:
         condition: service_completed_successfully

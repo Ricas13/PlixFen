@@ -1,13 +1,15 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {pool} from './connection.ts';
+import {pool,withSystem} from './connection.ts';
 // Erasing a customer ("delete my account"). Personal details (name, email, sign-in, tokens, contact history) are removed or replaced with an anonymous
 // placeholder. Financial and audit records stay, because they must be kept, but they no longer point at a person. Refused while a card subscription is
 // still renewing, because deleting would not stop the processor charging them.
 export type ErasureResult={subscriptionsEnded:number;userAnonymised:boolean;alreadyErased:boolean};
 const erasedEmail=(id:string)=>'erased-'+id+'@deleted.invalid';
 const tryStep=async(c:PoolClient,name:string,sql:string,args:unknown[])=>{await c.query('SAVEPOINT '+name);try{await c.query(sql,args);await c.query('RELEASE SAVEPOINT '+name);}catch{await c.query('ROLLBACK TO SAVEPOINT '+name);}};
-export async function eraseCustomer(a:{organisationId:string;sellerId:string;customerId:string;actorUserId:string;by:'customer'|'admin'}):Promise<ErasureResult>{
+// Runs in the system context on purpose: deciding whether this person still has an account anywhere needs to see their memberships in EVERY organisation, which a request scoped to one organisation cannot. Every query below names the organisation and seller; the caller has already checked who may ask.
+export const eraseCustomer=(a:Parameters<typeof eraseCustomerInner>[0])=>withSystem(()=>eraseCustomerInner(a));
+async function eraseCustomerInner(a:{organisationId:string;sellerId:string;customerId:string;actorUserId:string;by:'customer'|'admin'}):Promise<ErasureResult>{
  const c=await pool.connect();try{await c.query('BEGIN');
   const cust=await c.query('SELECT id,email FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[a.organisationId,a.sellerId,a.customerId]);if(!cust.rowCount)throw Error('customer_not_found');
   if(String(cust.rows[0].email).endsWith('@deleted.invalid')){await c.query('COMMIT');return {subscriptionsEnded:0,userAnonymised:false,alreadyErased:true};}
@@ -24,6 +26,7 @@ export async function eraseCustomer(a:{organisationId:string;sellerId:string;cus
    await c.query('DELETE FROM customer_user_links WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND user_id=$4',[a.organisationId,a.sellerId,a.customerId,u]);
    await c.query("DELETE FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3 AND role='customer'",[a.organisationId,a.sellerId,u]);
    // 3. If this was the person's only account anywhere, the sign-in itself is erased too (the row stays as an anonymous placeholder).
+   await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE',[u]);
    if(!(await c.query('SELECT 1 FROM memberships WHERE user_id=$1',[u])).rowCount){
     await c.query('DELETE FROM web_sessions WHERE user_id=$1',[u]);
     for(const [i,t] of ['password_reset_requests','email_verifications','user_totp','user_recovery_codes'].entries())await tryStep(c,'er'+i,'DELETE FROM '+t+' WHERE user_id=$1',[u]);

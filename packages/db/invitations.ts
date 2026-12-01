@@ -11,6 +11,7 @@ export async function issueInvite(actor:Actor,role:string,target:string,emailInp
  else if(role==='support'){if(!(await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",[actor.organisationId,seller])).rowCount)throw new Error('invalid_invite');}
  else{const r=await c.query("SELECT 1 FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE",[actor.organisationId,target]);if(!r.rowCount)throw new Error('invalid_invite');seller=target;}
  if(!/^\S+@\S+\.\S+$/.test(email)||email.length>254)throw new Error('invalid_invite');
+ // The seller generates and hands over this link, so redeeming it does not prove the person owns the mailbox: the new identity stays unverified until the platform itself confirms the address.
  // An existing identity may be invited; redemption then requires its current password (see redeemInvite).
  if(role==='customer'&&(await c.query('SELECT 1 FROM customer_user_links WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[actor.organisationId,seller,customer])).rowCount)throw new Error('invalid_invite');
  const raw=token();
@@ -24,7 +25,7 @@ export async function redeemInvite(raw:string,password:string){
  const c=await pool.connect();try{await c.query('BEGIN');
  const r=await c.query('SELECT * FROM account_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw new Error('invalid_invite');
  const i=r.rows[0],uid=randomUUID();const h=await hashPassword(password);
- let userId=uid;const created=await c.query('INSERT INTO users(id,email,password_hash,email_verified_at) VALUES($1,$2,$3,now()) ON CONFLICT(email) DO NOTHING RETURNING id',[uid,i.email,h]);
+ let userId=uid;const created=await c.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING RETURNING id',[uid,i.email,h]);
  if(!created.rowCount){
   // Universal identity: an existing account joins another storefront only by proving ownership with its current password.
   const existing=await c.query('SELECT id,password_hash FROM users WHERE email=$1 FOR UPDATE',[i.email]);

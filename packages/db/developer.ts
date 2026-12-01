@@ -26,7 +26,7 @@ export async function authenticateToken(raw:string):Promise<ApiScope|null>{
  return {organisationId:r.organisation_id,sellerId:r.seller_id,tokenId:r.id};
 }
 const page=(q:{limit?:number;offset?:number})=>({limit:Math.min(Math.max(Math.trunc(q.limit??50)||50,1),100),offset:Math.min(Math.max(Math.trunc(q.offset??0)||0,0),10000)});
-export function apiCustomers(s:ApiScope,q:{limit?:number;offset?:number}={}){const p=page(q);return withTenant(s.organisationId,async()=>(await pool.query("SELECT c.id,c.email,c.display_name AS name,c.created_at,EXISTS(SELECT 1 FROM commercial_subscriptions x WHERE x.organisation_id=c.organisation_id AND x.seller_id=c.seller_id AND x.customer_id=c.id AND x.state IN ('paid','trial') AND x.period_end>now()) AS has_access FROM customer_accounts c WHERE c.organisation_id=$1 AND c.seller_id=$2 AND c.email NOT LIKE '%@deleted.invalid' ORDER BY c.created_at DESC,c.id LIMIT $3 OFFSET $4",[s.organisationId,s.sellerId,p.limit,p.offset])).rows);}
+export function apiCustomers(s:ApiScope,q:{limit?:number;offset?:number}={}){const p=page(q);return withTenant(s.organisationId,async()=>(await pool.query("SELECT c.id,c.email,c.display_name AS name,c.created_at,EXISTS(SELECT 1 FROM commercial_subscriptions x WHERE x.organisation_id=c.organisation_id AND x.seller_id=c.seller_id AND x.customer_id=c.id AND x.state IN ('paid','trial') AND x.period_end>now()) AS has_unexpired_plan FROM customer_accounts c WHERE c.organisation_id=$1 AND c.seller_id=$2 AND c.email NOT LIKE '%@deleted.invalid' ORDER BY c.created_at DESC,c.id LIMIT $3 OFFSET $4",[s.organisationId,s.sellerId,p.limit,p.offset])).rows);}
 export function apiPayments(s:ApiScope,q:{limit?:number;offset?:number}={}){const p=page(q);return withTenant(s.organisationId,async()=>(await pool.query("SELECT t.id,t.amount_minor::text AS amount_minor,t.currency,t.settled_at,m.provider FROM payment_transactions t JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(t.organisation_id,t.seller_id,t.merchant_id) WHERE t.organisation_id=$1 AND t.seller_id=$2 ORDER BY t.settled_at DESC,t.id LIMIT $3 OFFSET $4",[s.organisationId,s.sellerId,p.limit,p.offset])).rows);}
 export function apiMe(s:ApiScope){return withTenant(s.organisationId,async()=>({organisation:(await pool.query('SELECT name FROM organisations WHERE id=$1',[s.organisationId])).rows[0]?.name??'',sellerId:s.sellerId,scope:'read'}));}
 // ---------------- webhook endpoints
@@ -42,20 +42,26 @@ export async function removeEndpoint(a:Actor,id:string){await manager(a);if((awa
 export async function setEndpointEnabled(a:Actor,id:string,on:boolean){await manager(a);await pool.query('UPDATE webhook_endpoints SET enabled=$4,failures=0,disabled_reason=NULL,cursor_at=CASE WHEN $4 THEN now() ELSE cursor_at END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id,on]);}
 export async function listEndpoints(a:Actor){await manager(a);return (await pool.query("SELECT e.id,e.url,e.events,e.enabled,e.disabled_reason,e.failures,(SELECT count(*)::int FROM webhook_deliveries d WHERE (d.organisation_id,d.seller_id,d.endpoint_id)=(e.organisation_id,e.seller_id,e.id) AND d.state='sent') AS sent,(SELECT count(*)::int FROM webhook_deliveries d WHERE (d.organisation_id,d.seller_id,d.endpoint_id)=(e.organisation_id,e.seller_id,e.id) AND d.state IN ('queued','sending')) AS waiting,(SELECT count(*)::int FROM webhook_deliveries d WHERE (d.organisation_id,d.seller_id,d.endpoint_id)=(e.organisation_id,e.seller_id,e.id) AND d.state='abandoned') AS abandoned FROM webhook_endpoints e WHERE e.organisation_id=$1 AND e.seller_id=$2 ORDER BY e.created_at",[a.organisationId,a.sellerId])).rows;}
 export async function queueTest(a:Actor,id:string){await manager(a);const e=(await pool.query('SELECT 1 FROM webhook_endpoints WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id])).rowCount;if(!e)throw Error('forbidden');await queue(a.organisationId,a.sellerId,id,'webhook.test',{message:'This is a test event from PlixFen.'});}
-async function queue(org:string,seller:string,endpoint:string,type:string,data:Record<string,unknown>){
- const id=randomUUID();await pool.query('INSERT INTO webhook_deliveries(organisation_id,seller_id,id,endpoint_id,event_type,payload) VALUES($1,$2,$3,$4,$5,$6)',[org,seller,id,endpoint,type,JSON.stringify({id,type,created:new Date().toISOString(),data})]);
+async function queue(org:string,seller:string,endpoint:string,type:string,data:Record<string,unknown>,sourceKey:string|null=null){
+ const id=randomUUID();await pool.query('INSERT INTO webhook_deliveries(organisation_id,seller_id,id,endpoint_id,event_type,payload,source_key) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[org,seller,id,endpoint,type,JSON.stringify({id,type,created:new Date().toISOString(),data}),sourceKey]);
 }
 // ---------------- worker: turn new rows into events, then deliver them
 const SCAN:Record<EventType,string>={
- 'payment.settled':"SELECT t.id,t.settled_at AS at,jsonb_build_object('paymentId',t.id,'amountMinor',t.amount_minor::text,'currency',t.currency) AS data FROM payment_transactions t WHERE t.organisation_id=$1 AND t.seller_id=$2 AND t.settled_at>$3 AND t.settled_at<=$4 ORDER BY t.settled_at LIMIT 200",
- 'customer.created':"SELECT c.id,c.created_at AS at,jsonb_build_object('customerId',c.id,'email',c.email) AS data FROM customer_accounts c WHERE c.organisation_id=$1 AND c.seller_id=$2 AND c.created_at>$3 AND c.created_at<=$4 AND c.email NOT LIKE '%@deleted.invalid' ORDER BY c.created_at LIMIT 200",
- 'payment.exception':"SELECT x.id,x.created_at AS at,jsonb_build_object('exceptionId',x.id,'kind',x.kind,'amountMinor',x.amount_minor::text,'currency',x.currency) AS data FROM payment_exceptions x WHERE x.organisation_id=$1 AND x.seller_id=$2 AND x.created_at>$3 AND x.created_at<=$4 ORDER BY x.created_at LIMIT 200"};
+ 'payment.settled':"SELECT t.id,t.settled_at AS at,jsonb_build_object('paymentId',t.id,'amountMinor',t.amount_minor::text,'currency',t.currency) AS data FROM payment_transactions t WHERE t.organisation_id=$1 AND t.seller_id=$2 AND t.settled_at>$3 AND t.settled_at<=$4 ORDER BY t.settled_at,t.id LIMIT 200 OFFSET $5",
+ 'customer.created':"SELECT c.id,c.created_at AS at,jsonb_build_object('customerId',c.id,'email',c.email) AS data FROM customer_accounts c WHERE c.organisation_id=$1 AND c.seller_id=$2 AND c.created_at>$3 AND c.created_at<=$4 AND c.email NOT LIKE '%@deleted.invalid' ORDER BY c.created_at,c.id LIMIT 200 OFFSET $5",
+ 'payment.exception':"SELECT x.id,x.created_at AS at,jsonb_build_object('exceptionId',x.id,'kind',x.kind,'amountMinor',x.amount_minor::text,'currency',x.currency) AS data FROM payment_exceptions x WHERE x.organisation_id=$1 AND x.seller_id=$2 AND x.created_at>$3 AND x.created_at<=$4 ORDER BY x.created_at,x.id LIMIT 200 OFFSET $5"};
 // Events are read 30 seconds behind the clock so a transaction that started earlier but committed later is not skipped.
-export async function scanWebhookEvents(lagMs=30000){
+export async function scanWebhookEvents(lagMs=30000,maxPages=50){
  const eps=(await pool.query('SELECT organisation_id,seller_id,id,events,cursor_at FROM webhook_endpoints WHERE enabled')).rows;
- for(const e of eps){const upto=new Date(Date.now()-lagMs);let newest=new Date(e.cursor_at);
-  for(const ev of e.events as string[]){if(!isEvent(ev))continue;for(const r of (await pool.query(SCAN[ev],[e.organisation_id,e.seller_id,e.cursor_at,upto])).rows){await queue(e.organisation_id,e.seller_id,e.id,ev,r.data);}}
-  newest=upto;await pool.query('UPDATE webhook_endpoints SET cursor_at=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[e.organisation_id,e.seller_id,e.id,newest]);}
+ for(const e of eps){const upto=new Date(Date.now()-lagMs);let advanceTo=upto;
+  for(const ev of e.events as string[]){if(!isEvent(ev))continue;
+   // Read the whole window in pages. Every event gets a fixed key, so reading the same activity twice (after a crash) queues nothing new.
+   let page=0,last:Date|null=null;for(;page<maxPages;page++){const rows=(await pool.query(SCAN[ev],[e.organisation_id,e.seller_id,e.cursor_at,upto,page*200])).rows;
+    for(const r of rows){await queue(e.organisation_id,e.seller_id,e.id,ev,r.data,ev+':'+r.id);last=new Date(r.at);}
+    if(rows.length<200)break;}
+   // Only if a very busy window was not fully read, resume from where reading stopped instead of skipping the rest.
+   if(page>=maxPages&&last&&last<advanceTo)advanceTo=last;}
+  await pool.query('UPDATE webhook_endpoints SET cursor_at=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[e.organisation_id,e.seller_id,e.id,advanceTo]);}
 }
 const realLookup:Lookup=async h=>(await dnsLookup(h,{all:true})) as {address:string;family:number}[];
 export type Post=(url:string,body:string,headers:Record<string,string>,deps:{lookup:Lookup;allowPrivate:boolean})=>Promise<number>;

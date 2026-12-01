@@ -55,14 +55,16 @@ export async function isEmailVerified(userId:string){return (await pool.query('S
 export const verificationRequired=()=>process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&Boolean(process.env.SMTP_HOST&&process.env.SMTP_FROM);
 export async function joinStorefront(userId:string,sellerId:string,acceptTerms=false){
  return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
-  const u=await c.query('SELECT email FROM users WHERE id=$1',[userId]);if(!u.rowCount)throw Error('forbidden');
+  const u=await c.query('SELECT email,email_verified_at FROM users WHERE id=$1',[userId]);if(!u.rowCount)throw Error('forbidden');
   const s=await c.query("SELECT s.organisation_id,coalesce(r.enabled,false) AS enabled,coalesce(r.daily_cap,100) AS cap FROM sellers s LEFT JOIN storefront_registration r ON (r.organisation_id,r.seller_id)=(s.organisation_id,s.id) WHERE s.id=$1 FOR UPDATE OF s",[sellerId]);
   if(s.rowCount!==1||!s.rows[0].enabled)throw Error('registration_unavailable');const org=s.rows[0].organisation_id as string;
   const existing=await c.query('SELECT role FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3',[org,sellerId,userId]);if(existing.rowCount){await c.query('COMMIT');return {joined:false};}
   if((await c.query('SELECT 1 FROM seller_branding WHERE organisation_id=$1 AND seller_id=$2 AND (terms_url IS NOT NULL OR privacy_url IS NOT NULL)',[org,sellerId])).rowCount&&!acceptTerms)throw Error('terms_required');
   const recent=await c.query("SELECT count(*)::int AS n FROM registration_events WHERE organisation_id=$1 AND seller_id=$2 AND created_at>now()-interval '24 hours'",[org,sellerId]);if(recent.rows[0].n>=s.rows[0].cap)throw Error('registration_unavailable');
   const cid=randomUUID();
-  await c.query('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5) ON CONFLICT(organisation_id,seller_id,email) DO NOTHING',[org,sellerId,cid,u.rows[0].email,u.rows[0].email.split('@')[0]]);
+  const made=await c.query('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5) ON CONFLICT(organisation_id,seller_id,email) DO NOTHING RETURNING id',[org,sellerId,cid,u.rows[0].email,u.rows[0].email.split('@')[0]]);
+  // A customer record that already existed (imported or created by the seller) may hold a plan. Only someone who has proved they own that mailbox may take it over; otherwise they use the activation link the seller gives them.
+  if(!made.rowCount&&!u.rows[0].email_verified_at)throw Error('verification_required');
   const acct=await c.query('SELECT id FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND email=$3',[org,sellerId,u.rows[0].email]);
   const link=await c.query('SELECT 1 FROM customer_user_links WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[org,sellerId,acct.rows[0].id]);if(link.rowCount)throw Error('registration_unavailable');
   await c.query("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[org,sellerId,userId]);await c.query('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,sellerId,acct.rows[0].id,userId]);

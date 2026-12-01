@@ -47,6 +47,10 @@ try{
  // ---- 6. the configuration check is for platform operators only, and never shows secret values
  r=await raw_('GET','/platform',op);const pg=await r.text();assert.equal(r.status,200);assert.ok(pg.includes('Is this installation set up safely?')&&pg.includes('never show secret values'));for(const name of ['AUTH_ENCRYPTION_KEY','BOOTSTRAP_PASSWORD','PG_SYSTEM_PASSWORD','PG_TENANT_PASSWORD','STRIPE_TEST_SECRET_KEY']){const v=process.env[name];if(v&&v.length>8)assert.ok(!pg.includes(v),'secret not shown: '+name);}
  assert.equal((await raw_('GET','/platform',admin)).status,403,'tenant administrators cannot see platform configuration');
+ // ---- 7. a burst of simultaneous wrong passwords cannot all slip under the limit (the attempt is counted before the password is checked)
+ await q('DELETE FROM rate_limits');
+ {const attempt=()=>fetch(base+'/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body:new URLSearchParams({email:A.admin+'@fx.test',password:'wrong-password-'+R()})}).then(r=>r.status);
+  const codes=await Promise.all(Array.from({length:40},attempt));const checked=codes.filter(c=>c===401).length,refused=codes.filter(c=>c===429).length;assert.ok(checked<=10,'at most 10 guesses were checked ('+checked+')');assert.ok(refused>=30,'the rest were refused ('+refused+')');await q('DELETE FROM rate_limits');}
  console.log('Security review checks: step-up bypass attempts, CSRF and origin, persistence and data-out blocks while impersonating, session limits verified');
 }finally{
  const soft=async(sql:string,a:unknown[]=[])=>{try{await q(sql,a);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};

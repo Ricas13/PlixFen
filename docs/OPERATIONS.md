@@ -138,11 +138,11 @@ are host-only, so a customer signs in separately on each domain. Stripe and PayP
 
 The platform page shows these as live checks ("Is this installation set up safely?"). The same list, in the order to do it:
 
-1. **Hardened stack:** run with `compose.yaml` + `compose.secure.yaml` so a separate database role enforces tenant isolation (row-level security).
+1. **Hardened stack:** run with `compose.yaml` + `compose.secure.yaml` so a separate database role enforces tenant isolation (row-level security). The overlay sets `REQUIRE_TENANT_RLS=true`, so the server refuses to start if the tenant role is missing or can bypass row-level security.
 2. **https only:** serve over https, set `COOKIE_SECURE=true` and `PUBLIC_ORIGIN=https://your.address`.
 3. **Keys:** `AUTH_ENCRYPTION_KEY` and `MEDIA_ENCRYPTION_KEY`, each 64 hex characters from a random source. Keep an offline copy: losing a key makes the data it protects unreadable.
 4. **Staff sign-in:** `REQUIRE_PRIVILEGED_MFA=true`, and have every administrator and reseller enrol an authenticator app.
-5. **Email:** `SMTP_HOST`, `SMTP_FROM` (and `SMTP_USER` / `SMTP_PASSWORD`) so resets, activations and alerts can be sent. Optionally `ENABLE_PASSWORD_RESET=true`.
+5. **Email:** identity verification, password resets and activation reminders are sent only through the platform's own mail server, never a seller's, so this must be set for customers to verify their address. `SMTP_HOST`, `SMTP_FROM` (and `SMTP_USER` / `SMTP_PASSWORD`) so resets, activations and alerts can be sent. Optionally `ENABLE_PASSWORD_RESET=true`.
 6. **Alerts and backups:** `ALERT_WEBHOOK_URL` and/or `ALERT_EMAIL_TO`; schedule `scripts/backup-offsite.sh`, then set `ALERT_REQUIRE_BACKUPS=true`. Do a restore drill (below) before relying on it.
 7. **After the first sign-in:** remove `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD`; set `METRICS_TOKEN`; make sure `LOG_ERROR_DETAIL` is off.
 8. **Receiving money:** payments are accepted first and unusual ones appear under Payments > "Payments to check". Someone should look at that list (and at Needs attention) daily. Live card payments are not enabled in this version.

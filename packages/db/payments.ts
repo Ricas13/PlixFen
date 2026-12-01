@@ -1,5 +1,5 @@
 import type {PoolClient} from 'pg';
-import {applyCredit,recordCreditApplication} from './customer-credit.ts';
+import {applyCredit,recordCreditApplication,creditBalance} from './customer-credit.ts';
 import {handleMembershipRecurring} from './wholesale-recurring.ts';
 import {quotePromotion,reservePromotion} from './promotions.ts';
 import {settleFundingPurchase,expireFundingPurchase} from './wholesale-purchases.ts';
@@ -149,6 +149,8 @@ export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:
   }
  }else await newSubscription(sub);
  await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
+ // A checkout that expired released its credit, which may have been spent again before this late payment arrived. Accept the payment, but say so if the credit is now overspent.
+ if(q.state!=='pending'&&q.customer_id){const bal=await creditBalance(c,m.organisation_id,m.seller_id,q.customer_id,q.currency);if(bal<0n)flags.push({kind:'needs_review',detail:'The customer\'s credit was used twice: this late payment used credit that had been given back and spent again. Their credit is now '+(Number(bal)/100).toFixed(2)+' '+q.currency+'. Decide whether to charge the difference or write it off.'});}
  for(const f of flags)await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:f.kind,payment,checkout:q.id,subscription:sub,customer:q.customer_id,amount:evidence.amountMinor,expected:Number(q.price_minor),currency:evidence.currency,detail:f.detail});
  await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,job,'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
  await c.query('COMMIT');return {status:'settled',subscriptionId:sub,flagged:flags.length} as const;
