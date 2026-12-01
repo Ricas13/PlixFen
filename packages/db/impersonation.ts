@@ -13,7 +13,7 @@ async function load(userId:string,org:string,seller:string):Promise<(Target&{ema
 const asActor=(w:Who,impersonating:boolean):Actor=>({userId:w.userId,role:w.role,organisationId:w.organisationId,sellerId:w.sellerId,platformOperator:w.platformOperator,impersonating});
 // People this person may act as, optionally filtered by a piece of an email address or name. Limited, and re-checked by the same rule used when starting.
 export async function impersonationTargets(w:Who,query:string,impersonating=false,limit=40):Promise<Person[]>{
- if(impersonating||w.role==='customer'&&!w.platformOperator)return [];
+ if(impersonating||w.role==='support'||w.role==='customer'&&!w.platformOperator)return [];
  const like='%'+query.trim().replace(/[\\%_]/g,m=>'\\'+m).slice(0,60)+'%';
  const sql=`SELECT m.user_id,m.role,m.organisation_id,m.seller_id,u.email,o.name AS org,coalesce(c.display_name,rp.name,split_part(u.email,'@',1)) AS name FROM memberships m JOIN users u ON u.id=m.user_id JOIN organisations o ON o.id=m.organisation_id LEFT JOIN customer_user_links l ON (l.organisation_id,l.seller_id,l.user_id)=(m.organisation_id,m.seller_id,m.user_id) AND m.role='customer' LEFT JOIN customer_accounts c ON (c.organisation_id,c.seller_id,c.id)=(l.organisation_id,l.seller_id,l.customer_id) LEFT JOIN reseller_profiles rp ON (rp.organisation_id,rp.seller_id)=(m.organisation_id,m.seller_id) AND m.role='reseller'
   WHERE u.email NOT LIKE '${ERASED}' AND m.user_id<>$1 AND NOT EXISTS(SELECT 1 FROM platform_operators p WHERE p.user_id=m.user_id) AND (u.email ILIKE $2 OR coalesce(c.display_name,rp.name,'') ILIKE $2) AND ($3::boolean OR m.organisation_id=$4) ORDER BY o.name,m.role,u.email LIMIT 400`;

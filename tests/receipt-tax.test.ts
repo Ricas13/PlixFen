@@ -6,5 +6,5 @@ test('tax contained in a tax-inclusive price',()=>{
 test('receipt shows nothing when no tax is charged',()=>{assert.equal(receiptTax(600n,null),null);assert.equal(receiptTax(600n,{rate_bps:0,label:'VAT'}),null);const t=receiptTax(600n,{rate_bps:2000,label:'VAT'});assert.equal(t?.taxMinor,100n);assert.equal(t?.netMinor,500n);});
 test('rate form is validated',()=>{
  assert.deepEqual(parseTaxForm({rate:'20',label:'VAT',legal:'Joe Ltd',reg:'GB123'}),{rateBps:2000,label:'VAT',legalName:'Joe Ltd',registrationNumber:'GB123'});assert.equal(parseTaxForm({rate:'7.5',label:'',legal:'',reg:''}).rateBps,750);
- for(const bad of [{rate:'-1'},{rate:'101'},{rate:'abc'},{rate:'20',label:'x'.repeat(31)},{rate:'20',label:'<b>'},{rate:'20',legal:'x'.repeat(201)}])assert.throws(()=>parseTaxForm({rate:'0',label:'T',legal:'',reg:'',...bad}),/invalid_tax/);
+ for(const bad of [{rate:'-1'},{rate:'101'},{rate:'abc'},{rate:'20',label:'x'.repeat(31)},{rate:'20',label:'<b>'},{rate:'20',legal:'x'.repeat(201)}])assert.throws(()=>parseTaxForm({label:'T',legal:'',reg:'',...bad} as {rate:string;label:string;legal:string;reg:string}),/invalid_tax/);
 });
