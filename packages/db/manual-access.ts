@@ -16,12 +16,19 @@ export async function grantOptions(a:Actor){
 }
 // Adds days to the customer's subscription for that plan and location (or starts one) and records the grant. Everything downstream (provisioning, expiry,
 // holds, capacity) then works exactly as for a paid customer.
+// `sourceExceptionId` ties the grant to the payment it repairs (one grant per payment, enforced by the database).
+export type GrantOptions={sourceExceptionId?:string};
 export async function grantAccess(a:Actor,f:GrantInput){
+ const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');const out=await grantAccessInTx(c,a,f);await c.query('COMMIT');return out;}
+ catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+}
+// Does the whole grant inside a transaction the caller owns (opened SERIALIZABLE), so a larger operation such as a payment repair can commit or fail as one unit.
+export async function grantAccessInTx(c:PoolClient,a:Actor,f:GrantInput,opts:GrantOptions={}){
  if(!isKind(f.kind))throw Error('invalid_form');const kind:GrantKind=f.kind;
  const days=parseDays(f.days);let amount=0,currency:string|null=null,method:Method|null=null;
  if(kind==='payment'){if(!isMethod(f.method)||!isSupportedCurrency(f.currency))throw Error('invalid_form');method=f.method;amount=parseAmount(f.amount);currency=f.currency;}
  if(f.note.length>200)throw Error('invalid_form');
- const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');await requireAdmin(c,a);
+ {await requireAdmin(c,a);
   const cust=await c.query('SELECT 1 FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,f.customerId]);if(!cust.rowCount)throw Error('customer_not_found');
   const data=await catalogue(c,a),product=Object.values(build(a,data)).flat().find(p=>p.id===f.versionId&&p.locations.some(l=>l.serverId===f.serverId));if(!product)throw Error('plan_not_available');
   await requireCapacity(c,a.organisationId,f.serverId,a.sellerId,f.customerId);
@@ -36,11 +43,11 @@ export async function grantAccess(a:Actor,f:GrantInput){
    await c.query("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) SELECT $1,$2,$3,$4,v.id,v.provider,$6,'paid',$7,$8,$9,$10 FROM plan_versions v WHERE v.organisation_id=$1 AND v.seller_id=$2 AND v.id=$5",[a.organisationId,a.sellerId,sub,f.customerId,f.versionId,f.serverId,start,end,product.priceMinor,product.currency]);
   }
   const id=randomUUID();
-  await c.query('INSERT INTO manual_grants(organisation_id,seller_id,id,customer_id,subscription_id,kind,method,days,starts_at,ends_at,amount_minor,currency,note,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',[a.organisationId,a.sellerId,id,f.customerId,sub,kind,method,days,start,end,amount,currency,f.note.trim(),a.userId]);
+  await c.query('INSERT INTO manual_grants(organisation_id,seller_id,id,customer_id,subscription_id,kind,method,days,starts_at,ends_at,amount_minor,currency,note,recorded_by,source_exception_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',[a.organisationId,a.sellerId,id,f.customerId,sub,kind,method,days,start,end,amount,currency,f.note.trim(),a.userId,opts.sourceExceptionId??null]);
   await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[a.organisationId,a.sellerId,randomUUID(),'manual-grant:'+id,JSON.stringify({subscriptionId:sub})]);
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'access.manual_grant',$4)",[a.organisationId,randomUUID(),a.userId,JSON.stringify({grantId:id,kind,days})]);
-  await c.query('COMMIT');return {id,subscriptionId:sub,endsAt:end};
- }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+  return {id,subscriptionId:sub,endsAt:end};
+ }
 }
 // Undo the most recent grant on a subscription: its days come off the end date and its money drops out of the totals.
 export async function voidGrant(a:Actor,id:string){

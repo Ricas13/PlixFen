@@ -1,5 +1,5 @@
 import type {PoolClient} from 'pg';
-import {applyCredit,recordCreditApplication,creditBalance} from './customer-credit.ts';
+import {applyCredit,recordCreditApplication,creditBalance,lockCreditAccount} from './customer-credit.ts';
 import {handleMembershipRecurring} from './wholesale-recurring.ts';
 import {quotePromotion,reservePromotion} from './promotions.ts';
 import {settleFundingPurchase,expireFundingPurchase} from './wholesale-purchases.ts';
@@ -17,7 +17,7 @@ import {catalogue,build} from './storefront.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 export async function prepareTestCheckout(s:Scope,version:string,server:string,method:'stripe'|'paypal'='stripe',promotionCode=''){
  if(!['stripe','paypal'].includes(method))throw Error('checkout_ineligible');
- if(process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&!(await pool.query('SELECT 1 FROM users WHERE id=$1 AND email_verified_at IS NOT NULL',[s.userId])).rowCount)throw Error('email_unverified');
+ if(process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&!(await pool.query('SELECT 1 FROM users WHERE id=$1 AND email_verified_at IS NOT NULL AND email_verified_via IS NOT NULL',[s.userId])).rowCount)throw Error('email_unverified');
  const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  const membership=await c.query("SELECT l.customer_id FROM customer_user_links l JOIN memberships m USING(organisation_id,seller_id,user_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND m.role='customer'",[s.organisationId,s.sellerId,s.userId]);if(!membership.rowCount)throw Error('not_found');
  const data=await catalogue(c,s);
@@ -111,13 +111,13 @@ export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:
   await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:'extra_payment',checkout:q.id,subscription:q.subscription_id,customer:q.customer_id,amount:evidence.amountMinor,currency:evidence.currency,detail:'This checkout was paid twice. The customer already has access from the first payment. Usually refund this one in '+(provider==='paypal'?'PayPal':'Stripe')+', or give them extra days.'});
   await c.query('COMMIT');return {status:'needs_repair',reason:'extra_payment',subscriptionId:q.subscription_id} as const;}
  if(seen.rowCount){await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
- const flags:{kind:string;detail:string}[]=[];
+ const flags:{kind:string;code?:string;detail:string}[]=[];
  const amountOk=Number(q.price_minor)===evidence.amountMinor&&q.currency===evidence.currency;
  if(!amountOk)flags.push({kind:'amount_differs',detail:'Expected '+(Number(q.price_minor)/100).toFixed(2)+' '+q.currency+' but received '+(evidence.amountMinor/100).toFixed(2)+' '+evidence.currency+'. Access was given as for the plan; check whether to top up or refund.'});
  if(q.state!=='pending')flags.push({kind:'paid_after_expiry',detail:'This checkout had already '+(q.state==='expired'?'expired':'been closed')+' when the payment arrived. Access was given anyway.'});
  // Charging the reseller's credit: if the hold was already released (expired checkout) say so instead of failing.
  await c.query('SAVEPOINT funding');try{await finalizeCheckoutFunding(c,m.organisation_id,m.seller_id,q.id,'capture');await c.query('RELEASE SAVEPOINT funding');}
- catch{await c.query('ROLLBACK TO SAVEPOINT funding');flags.push({kind:'needs_review',detail:'The reseller credit for this sale could not be charged automatically (the hold had been released). Adjust their credit by hand if needed.'});}
+ catch{await c.query('ROLLBACK TO SAVEPOINT funding');flags.push({kind:'needs_review',code:'reseller_credit_not_charged',detail:'The reseller credit for this sale could not be charged automatically (the hold had been released). Adjust their credit by hand if needed.'});}
  const payment=randomUUID(),job=randomUUID();let sub=q.extension_of??q.change_subscription_id??q.trial_conversion_id??randomUUID();
  const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$6,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[...scope,m.external_account_id,evidence.eventId,evidence.kind,provider]);if(!event.rowCount){await c.query('COMMIT');return {status:'duplicate',subscriptionId:q.subscription_id} as const;}
  // The money actually received is what is recorded (even when it differs from the quote).
@@ -145,13 +145,16 @@ export async function settleVerifiedOneTime(provider:'stripe'|'paypal',evidence:
    await c.query('RELEASE SAVEPOINT special');
   }catch{
    await c.query('ROLLBACK TO SAVEPOINT special');sub=randomUUID();await newSubscription(sub);
-   flags.push({kind:'needs_review',detail:'This was meant to '+(q.trial_conversion_id?'convert a trial':q.change_subscription_id?'change a plan':'extend a plan')+' but that changed in the meantime, so a new plan was started instead. Check the customer has the right plan.'});
+   flags.push({kind:'needs_review',code:'operation_not_applied',detail:'This was meant to '+(q.trial_conversion_id?'convert a trial':q.change_subscription_id?'change a plan':'extend a plan')+' but that changed in the meantime, so a new plan was started instead. Check the customer has the right plan.'});
   }
  }else await newSubscription(sub);
+ // A checkout that used customer credit makes that use final here. Credit operations for this customer are serialised, and the balance is checked after EVERY settlement that
+ // used credit (not only ones already marked expired: a checkout past its expiry time but not yet closed by the worker has also released its credit). Accept the payment, flag the overspend.
+ const creditUsed=q.customer_id?(await c.query('SELECT currency FROM customer_credit_applications WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3 LIMIT 1',[...scope,q.id])).rows[0]:undefined;
+ if(creditUsed)await lockCreditAccount(c,m.organisation_id,m.seller_id,q.customer_id,creditUsed.currency);
  await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
- // A checkout that expired released its credit, which may have been spent again before this late payment arrived. Accept the payment, but say so if the credit is now overspent.
- if(q.state!=='pending'&&q.customer_id){const bal=await creditBalance(c,m.organisation_id,m.seller_id,q.customer_id,q.currency);if(bal<0n)flags.push({kind:'needs_review',detail:'The customer\'s credit was used twice: this late payment used credit that had been given back and spent again. Their credit is now '+(Number(bal)/100).toFixed(2)+' '+q.currency+'. Decide whether to charge the difference or write it off.'});}
- for(const f of flags)await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:f.kind,payment,checkout:q.id,subscription:sub,customer:q.customer_id,amount:evidence.amountMinor,expected:Number(q.price_minor),currency:evidence.currency,detail:f.detail});
+ if(creditUsed){const bal=await creditBalance(c,m.organisation_id,m.seller_id,q.customer_id,creditUsed.currency);if(bal<0n)flags.push({kind:'needs_review',code:'credit_overdrawn',detail:'The customer\'s credit was used twice: this payment used credit that had been given back and spent again. Their credit is now '+(Number(bal)/100).toFixed(2)+' '+creditUsed.currency+'. Decide whether to charge the difference or write it off.'});}
+ for(const f of flags)await noteException(c,scope,m.id,provider,{paymentId:evidence.paymentId,kind:f.kind,code:f.code,payment,checkout:q.id,subscription:sub,customer:q.customer_id,amount:evidence.amountMinor,expected:Number(q.price_minor),currency:evidence.currency,detail:f.detail});
  await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,job,'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
  await c.query('COMMIT');return {status:'settled',subscriptionId:sub,flagged:flags.length} as const;
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}

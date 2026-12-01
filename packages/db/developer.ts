@@ -36,32 +36,41 @@ export async function addEndpoint(a:Actor,rawUrl:string,events:string[],deps:{lo
  await resolvePublic(new URL(url).hostname,deps.lookup??realLookup,allowPrivate()); // refuse names that point inside the network now; checked again on every send
  if((await pool.query('SELECT count(*)::int AS n FROM webhook_endpoints WHERE organisation_id=$1 AND seller_id=$2',[a.organisationId,a.sellerId])).rows[0].n>=MAX_ENDPOINTS)throw Error('too_many');
  const id=randomUUID(),secret=newSecret();await pool.query('INSERT INTO webhook_endpoints(organisation_id,seller_id,id,url,secret_box,events,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)',[a.organisationId,a.sellerId,id,url,encryptCredential(secret,key(),ctx(a.organisationId,a.sellerId,id)),ev,a.userId]);
+ for(const kind of ev)await pool.query('INSERT INTO webhook_cursors(organisation_id,seller_id,endpoint_id,event_type,at,after_id,floor_at) VALUES($1,$2,$3,$4,now(),$5,now())',[a.organisationId,a.sellerId,id,kind,NIL]);
  await audit(a.organisationId,a.userId,'webhook.added',{endpointId:id,host:new URL(url).hostname});return {id,secret};
 }
 export async function removeEndpoint(a:Actor,id:string){await manager(a);if((await pool.query('DELETE FROM webhook_endpoints WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id])).rowCount)await audit(a.organisationId,a.userId,'webhook.removed',{endpointId:id});}
-export async function setEndpointEnabled(a:Actor,id:string,on:boolean){await manager(a);await pool.query('UPDATE webhook_endpoints SET enabled=$4,failures=0,disabled_reason=NULL,cursor_at=CASE WHEN $4 THEN now() ELSE cursor_at END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id,on]);}
+export async function setEndpointEnabled(a:Actor,id:string,on:boolean){await manager(a);await pool.query('UPDATE webhook_endpoints SET enabled=$4,failures=0,disabled_reason=NULL WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id,on]);
+ // Turning it back on starts from now: events from while it was off are not replayed.
+ if(on)await pool.query('UPDATE webhook_cursors SET at=now(),floor_at=now(),after_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND endpoint_id=$3',[a.organisationId,a.sellerId,id,NIL]);}
 export async function listEndpoints(a:Actor){await manager(a);return (await pool.query("SELECT e.id,e.url,e.events,e.enabled,e.disabled_reason,e.failures,(SELECT count(*)::int FROM webhook_deliveries d WHERE (d.organisation_id,d.seller_id,d.endpoint_id)=(e.organisation_id,e.seller_id,e.id) AND d.state='sent') AS sent,(SELECT count(*)::int FROM webhook_deliveries d WHERE (d.organisation_id,d.seller_id,d.endpoint_id)=(e.organisation_id,e.seller_id,e.id) AND d.state IN ('queued','sending')) AS waiting,(SELECT count(*)::int FROM webhook_deliveries d WHERE (d.organisation_id,d.seller_id,d.endpoint_id)=(e.organisation_id,e.seller_id,e.id) AND d.state='abandoned') AS abandoned FROM webhook_endpoints e WHERE e.organisation_id=$1 AND e.seller_id=$2 ORDER BY e.created_at",[a.organisationId,a.sellerId])).rows;}
 export async function queueTest(a:Actor,id:string){await manager(a);const e=(await pool.query('SELECT 1 FROM webhook_endpoints WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[a.organisationId,a.sellerId,id])).rowCount;if(!e)throw Error('forbidden');await queue(a.organisationId,a.sellerId,id,'webhook.test',{message:'This is a test event from PlixFen.'});}
 async function queue(org:string,seller:string,endpoint:string,type:string,data:Record<string,unknown>,sourceKey:string|null=null){
  const id=randomUUID();await pool.query('INSERT INTO webhook_deliveries(organisation_id,seller_id,id,endpoint_id,event_type,payload,source_key) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[org,seller,id,endpoint,type,JSON.stringify({id,type,created:new Date().toISOString(),data}),sourceKey]);
 }
 // ---------------- worker: turn new rows into events, then deliver them
+// Each source returns rows as (id, at, data) in (at,id) order. Reading is by compound keyset: "after this (timestamp, id)", never by offset, so rows that share a
+// timestamp can straddle a page boundary without being skipped, and a page is never shifted by rows added while reading.
 const SCAN:Record<EventType,string>={
- 'payment.settled':"SELECT t.id,t.settled_at AS at,jsonb_build_object('paymentId',t.id,'amountMinor',t.amount_minor::text,'currency',t.currency) AS data FROM payment_transactions t WHERE t.organisation_id=$1 AND t.seller_id=$2 AND t.settled_at>$3 AND t.settled_at<=$4 ORDER BY t.settled_at,t.id LIMIT 200 OFFSET $5",
- 'customer.created':"SELECT c.id,c.created_at AS at,jsonb_build_object('customerId',c.id,'email',c.email) AS data FROM customer_accounts c WHERE c.organisation_id=$1 AND c.seller_id=$2 AND c.created_at>$3 AND c.created_at<=$4 AND c.email NOT LIKE '%@deleted.invalid' ORDER BY c.created_at,c.id LIMIT 200 OFFSET $5",
- 'payment.exception':"SELECT x.id,x.created_at AS at,jsonb_build_object('exceptionId',x.id,'kind',x.kind,'amountMinor',x.amount_minor::text,'currency',x.currency) AS data FROM payment_exceptions x WHERE x.organisation_id=$1 AND x.seller_id=$2 AND x.created_at>$3 AND x.created_at<=$4 ORDER BY x.created_at,x.id LIMIT 200 OFFSET $5"};
-// Events are read 30 seconds behind the clock so a transaction that started earlier but committed later is not skipped.
-export async function scanWebhookEvents(lagMs=30000,maxPages=50){
- const eps=(await pool.query('SELECT organisation_id,seller_id,id,events,cursor_at FROM webhook_endpoints WHERE enabled')).rows;
- for(const e of eps){const upto=new Date(Date.now()-lagMs);let advanceTo=upto;
-  for(const ev of e.events as string[]){if(!isEvent(ev))continue;
-   // Read the whole window in pages. Every event gets a fixed key, so reading the same activity twice (after a crash) queues nothing new.
-   let page=0,last:Date|null=null;for(;page<maxPages;page++){const rows=(await pool.query(SCAN[ev],[e.organisation_id,e.seller_id,e.cursor_at,upto,page*200])).rows;
-    for(const r of rows){await queue(e.organisation_id,e.seller_id,e.id,ev,r.data,ev+':'+r.id);last=new Date(r.at);}
-    if(rows.length<200)break;}
-   // Only if a very busy window was not fully read, resume from where reading stopped instead of skipping the rest.
-   if(page>=maxPages&&last&&last<advanceTo)advanceTo=last;}
-  await pool.query('UPDATE webhook_endpoints SET cursor_at=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[e.organisation_id,e.seller_id,e.id,advanceTo]);}
+ 'payment.settled':"SELECT t.id,t.settled_at AS at,jsonb_build_object('paymentId',t.id,'amountMinor',t.amount_minor::text,'currency',t.currency) AS data FROM payment_transactions t WHERE t.organisation_id=$1 AND t.seller_id=$2 AND (t.settled_at,t.id)>($3,$4) AND NOT EXISTS(SELECT 1 FROM webhook_deliveries d WHERE d.organisation_id=$1 AND d.seller_id=$2 AND d.endpoint_id=$6 AND d.source_key='payment.settled:'||t.id) ORDER BY t.settled_at,t.id LIMIT $5",
+ 'customer.created':"SELECT c.id,c.created_at AS at,jsonb_build_object('customerId',c.id,'email',c.email) AS data FROM customer_accounts c WHERE c.organisation_id=$1 AND c.seller_id=$2 AND (c.created_at,c.id)>($3,$4) AND c.email NOT LIKE '%@deleted.invalid' AND NOT EXISTS(SELECT 1 FROM webhook_deliveries d WHERE d.organisation_id=$1 AND d.seller_id=$2 AND d.endpoint_id=$6 AND d.source_key='customer.created:'||c.id) ORDER BY c.created_at,c.id LIMIT $5",
+ 'payment.exception':"SELECT x.id,x.created_at AS at,jsonb_build_object('exceptionId',x.id,'kind',x.kind,'code',x.code,'amountMinor',x.amount_minor::text,'currency',x.currency) AS data FROM payment_exceptions x WHERE x.organisation_id=$1 AND x.seller_id=$2 AND (x.created_at,x.id)>($3,$4) AND NOT EXISTS(SELECT 1 FROM webhook_deliveries d WHERE d.organisation_id=$1 AND d.seller_id=$2 AND d.endpoint_id=$6 AND d.source_key='payment.exception:'||x.id) ORDER BY x.created_at,x.id LIMIT $5"};
+const NIL='00000000-0000-0000-0000-000000000000';
+// A transaction that started earlier can commit after a scan has already passed its timestamp. So every pass starts LOOKBACK before the saved position; events already queued
+// are recognised by their fixed key (one delivery per event and endpoint) and skipped. Statements are limited to 10 seconds, so 15 minutes is far more than a commit can lag.
+export const WEBHOOK_LOOKBACK_MS=15*60*1000;
+export async function scanWebhookEvents(opts:{pageSize?:number;lookbackMs?:number;maxPages?:number}={}){
+ const pageSize=Math.min(Math.max(Math.trunc(opts.pageSize??200)||200,1),1000),lookback=opts.lookbackMs??WEBHOOK_LOOKBACK_MS,maxPages=opts.maxPages??100;
+ const cursors=(await pool.query('SELECT c.organisation_id,c.seller_id,c.endpoint_id,c.event_type,c.at,c.after_id,c.floor_at FROM webhook_cursors c JOIN webhook_endpoints e ON (e.organisation_id,e.seller_id,e.id)=(c.organisation_id,c.seller_id,c.endpoint_id) WHERE e.enabled')).rows;
+ for(const cur of cursors){if(!isEvent(cur.event_type))continue;
+  let at:Date=new Date(Math.max(new Date(cur.at).getTime()-lookback,new Date(cur.floor_at).getTime())),after:string=NIL,high={at:new Date(cur.at),id:cur.after_id as string};
+  for(let page=0;page<maxPages;page++){
+   const rows=(await pool.query(SCAN[cur.event_type as EventType],[cur.organisation_id,cur.seller_id,at,after,pageSize,cur.endpoint_id])).rows;
+   for(const r of rows)await queue(cur.organisation_id,cur.seller_id,cur.endpoint_id,cur.event_type,r.data,cur.event_type+':'+r.id);
+   if(rows.length){const last=rows[rows.length-1];at=new Date(last.at);after=last.id;
+    // Progress is saved after every page, and only ever moves forward.
+    if(at>high.at||(+at===+high.at&&after>high.id)){high={at,id:after};await pool.query('UPDATE webhook_cursors SET at=$5,after_id=$6 WHERE organisation_id=$1 AND seller_id=$2 AND endpoint_id=$3 AND event_type=$4',[cur.organisation_id,cur.seller_id,cur.endpoint_id,cur.event_type,high.at,high.id]);}}
+   if(rows.length<pageSize)break;}}
 }
 const realLookup:Lookup=async h=>(await dnsLookup(h,{all:true})) as {address:string;family:number}[];
 export type Post=(url:string,body:string,headers:Record<string,string>,deps:{lookup:Lookup;allowPrivate:boolean})=>Promise<number>;

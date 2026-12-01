@@ -22,7 +22,7 @@ try{
  const ep=await D.addEndpoint(A.actor,'https://hooks.example.com/in',['payment.settled','customer.created'],{lookup:pub});await assert.rejects(D.addEndpoint(A.actor,'https://inside.example.com/in',['payment.settled'],{lookup:priv}),/host_not_public/,'a name that points inside the network is refused');
  assert.match(ep.secret,/^whsec_/);assert.ok(!JSON.stringify((await q('SELECT * FROM webhook_endpoints WHERE organisation_id=$1',[A.org])).rows).includes(ep.secret));
  // ---- events are generated from new activity only (no backfill), then delivered signed, with retries
- await q("UPDATE webhook_endpoints SET cursor_at=now()-interval '1 hour' WHERE organisation_id=$1",[A.org]);
+ await q("UPDATE webhook_cursors SET at=now()-interval '1 hour',floor_at=now()-interval '1 hour' WHERE organisation_id=$1",[A.org]);
  const newCust=await A.extraCustomer('new@c.test','New');await q("UPDATE customer_accounts SET created_at=now()-interval '5 minutes' WHERE id=$1",[newCust]);
  await D.scanWebhookEvents();await D.scanWebhookEvents();
  const qd=(await q("SELECT event_type,payload FROM webhook_deliveries WHERE organisation_id=$1 ORDER BY created_at",[A.org])).rows;assert.ok(qd.some(x=>x.event_type==='customer.created'&&x.payload.includes('new@c.test')));assert.equal(qd.filter(x=>x.event_type==='customer.created'&&x.payload.includes('new@c.test')).length,1,'scanning twice does not duplicate an event');

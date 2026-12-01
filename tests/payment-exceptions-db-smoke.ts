@@ -50,6 +50,27 @@ try{
   const rX:any=await send({session:cx.session,pi:cx.pi,amount:600,checkout:cx.quote.id});assert.equal(rX.status,'settled','the late payment is still accepted');
   const twice=(await exceptions('needs_review')).filter(e=>/credit was used twice/.test(e.detail));assert.equal(twice.length,1,'the overspent credit is flagged for repair');
  }
+ // ---- 4c. a checkout past its expiry time that the worker has not closed yet (still 'pending') has also released its credit; the late payment must be checked too
+ {const credit=await import('../packages/db/customer-credit.ts');
+  await q('INSERT INTO customer_value_credits(organisation_id,seller_id,id,customer_id,currency,amount_minor,reason,source_subscription_id) VALUES($1,$2,$3,$4,$5,1000,$6,$7)',[A.org,A.seller,R(),A.customer,'GBP','credit for 4c',r4.subscriptionId]);
+  const bal0=await (async()=>{const c=await pool.connect();try{return await credit.creditBalance(c,A.org,A.seller,A.customer,'GBP');}finally{c.release();}})();
+  const cx=await open();const appX=Number((await q('SELECT amount_minor FROM customer_credit_applications WHERE checkout_id=$1',[cx.quote.id])).rows[0]?.amount_minor??0);assert.ok(appX>0,'credit was applied to the first checkout');
+  await q("UPDATE checkout_intents SET state='expired' WHERE id=$1",[cx.quote.id]); // credit becomes free again
+  const cy=await open();assert.ok(Number((await q('SELECT amount_minor FROM customer_credit_applications WHERE checkout_id=$1',[cy.quote.id])).rows[0]?.amount_minor??0)>0,'and is spent on the next checkout');
+  const rY:any=await send({session:cy.session,pi:cy.pi,amount:600-appX,checkout:cy.quote.id});assert.equal(rY.status,'settled');
+  // the first checkout looks like it was merely slow to be closed: past its expiry time, still pending
+  await q("UPDATE checkout_intents SET state='pending',expires_at=now()-interval '5 minutes' WHERE id=$1",[cx.quote.id]);
+  const before=(await exceptions('needs_review')).filter(e=>e.code==='credit_overdrawn').length;
+  const rX:any=await send({session:cx.session,pi:cx.pi,amount:600-appX,checkout:cx.quote.id});assert.equal(rX.status,'settled','accepted');
+  assert.equal((await exceptions('needs_review')).filter(e=>e.code==='credit_overdrawn').length,before+1,'the overspend is flagged even though the checkout still said pending');
+  // ---- 4d. credit operations for one customer are serialised: while one transaction holds the customer's credit lock, settling a checkout that used credit waits for it
+  const cz=await open();assert.ok(Number((await q('SELECT amount_minor FROM customer_credit_applications WHERE checkout_id=$1',[cz.quote.id])).rows[0]?.amount_minor??0)>=0);
+  await q('INSERT INTO customer_credit_applications(organisation_id,seller_id,checkout_id,customer_id,currency,amount_minor) VALUES($1,$2,$3,$4,$5,10) ON CONFLICT DO NOTHING',[A.org,A.seller,cz.quote.id,A.customer,'GBP']);
+  const holder=await pool.connect();await holder.query('BEGIN');await credit.lockCreditAccount(holder,A.org,A.seller,A.customer,'GBP');
+  let done=false;const settling=send({session:cz.session,pi:cz.pi,amount:600-Number((await q('SELECT amount_minor FROM customer_credit_applications WHERE checkout_id=$1',[cz.quote.id])).rows[0].amount_minor),checkout:cz.quote.id}).then(r=>{done=true;return r;});
+  await new Promise(r=>setTimeout(r,600));assert.equal(done,false,'settlement waits while another credit operation holds the lock');
+  await holder.query('COMMIT');holder.release();const rZ:any=await settling;assert.equal(rZ.status,'settled','and goes ahead once it is released');
+ }
  // ---- 5. payment for a checkout we do not know: recorded, never lost, no access (we do not know whose)
  const un:any=await send({session:'cs_test_unknown',pi:'pi_unknown_'+R().replaceAll('-',''),amount:600,checkout:R()});assert.equal(un.status,'needs_repair');assert.equal(un.reason,'unmatched');
  const unmatched=(await exceptions('unmatched'))[0];assert.deepEqual([Number(unmatched.amount_minor),unmatched.state,unmatched.customer_id],[600,'open',null]);
@@ -62,7 +83,7 @@ try{
  await assert.rejects(send({session:c5.session,pi:c5.pi,amount:600,checkout:c5.quote.id,acct:'acct_notours123456'}),/merchant_not_configured/,'unknown merchant is still refused');
  assert.equal((await q('SELECT count(*)::int AS n FROM payment_transactions WHERE external_payment_id=$1',[c5.pi])).rows[0].n,0,'nothing recorded for a forged event');
  // ---- money: received amounts count in profit (including the flagged 4.50)
- const gr=await sellerGrowth(A.org,A.seller,'30d');assert.equal(gr.totals.revenue,600+450+600+600+600,'all money received counts');
+ const gr=await sellerGrowth(A.org,A.seller,'30d');assert.equal(gr.totals.revenue,Number((await q('SELECT coalesce(sum(amount_minor),0)::text AS s FROM payment_transactions WHERE organisation_id=$1',[A.org])).rows[0].s),'all money received counts (every recorded payment, whatever flagged it)');
  await cancelUnlaunchedCheckout(u,c5.quote.id).catch(()=>{});
  console.log('Accept first, repair later: different amount, double payment, late payment, unmatched payment, replay and the checks that stay strict verified');
 }finally{await A.cleanup();await pool.end();}

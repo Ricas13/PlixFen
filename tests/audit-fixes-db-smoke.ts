@@ -18,7 +18,7 @@ try{
  const attacker=R();await q('INSERT INTO users(id,email) VALUES($1,$2)',[attacker,victim]); // unverified: nobody confirmed this mailbox
  await assert.rejects(joinStorefront(attacker,B.seller,true),/verification_required/);
  assert.equal((await q('SELECT count(*)::int n FROM customer_user_links WHERE customer_id=$1',[imported])).rows[0].n,0,'the imported customer was not linked');
- await q('UPDATE users SET email_verified_at=now() WHERE id=$1',[attacker]);assert.equal((await joinStorefront(attacker,B.seller,true)).joined,true,'a verified mailbox may claim its own record');
+ await q("UPDATE users SET email_verified_at=now(),email_verified_via='platform_mail' WHERE id=$1",[attacker]);assert.equal((await joinStorefront(attacker,B.seller,true)).joined,true,'a verified mailbox may claim its own record');
  // a brand new record for an unverified person is still fine
  const fresh=R();await q('INSERT INTO users(id,email) VALUES($1,$2)',[fresh,'fresh-'+R().slice(0,8)+'@c.test']);assert.equal((await joinStorefront(fresh,B.seller,true)).joined,true);
  // ---- erasing in one storefront must not erase a person who still has an account in another (checked through the restricted tenant role)
@@ -41,12 +41,12 @@ try{
  const ex2=R();await q("INSERT INTO payment_exceptions(organisation_id,seller_id,id,merchant_id,provider,external_payment_id,kind,amount_minor,currency,detail) VALUES($1,$2,$3,$4,'stripe','pi_audit2','unmatched',600,'GBP','')",[A.org,A.seller,ex2,merchant]);
  await assert.rejects(assignUnmatched(A.actor,ex2,{...f,versionId:R()}));assert.equal((await q('SELECT state FROM payment_exceptions WHERE id=$1',[ex2])).rows[0].state,'open','still open after a failed repair');
  // ---- webhooks: a busy window is read completely, and reading it twice queues nothing twice
- const ep=R();await q("INSERT INTO webhook_endpoints(organisation_id,seller_id,id,url,secret_box,events,cursor_at,created_by) VALUES($1,$2,$3,'https://hooks.example.com/x','x',ARRAY['customer.created'],now()-interval '2 hours',$4)",[A.org,A.seller,ep,A.admin]);
+ const ep=R();await q("INSERT INTO webhook_endpoints(organisation_id,seller_id,id,url,secret_box,events,cursor_at,created_by) VALUES($1,$2,$3,'https://hooks.example.com/x','x',ARRAY['customer.created'],now()-interval '2 hours',$4)",[A.org,A.seller,ep,A.admin]);await q("INSERT INTO webhook_cursors(organisation_id,seller_id,endpoint_id,event_type,at,after_id,floor_at) VALUES($1,$2,$3,'customer.created',now()-interval '2 hours','00000000-0000-0000-0000-000000000000',now()-interval '2 hours')",[A.org,A.seller,ep]);
  await q("DELETE FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND email LIKE 'bulk-%'",[A.org,A.seller]);
  await q("INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name,created_at) SELECT $1,$2,gen_random_uuid(),'bulk-'||g||'@c.test','Bulk '||g,now()-interval '1 hour' FROM generate_series(1,450) g",[A.org,A.seller]);
  const count=async()=>(await q("SELECT count(*)::int n FROM webhook_deliveries WHERE endpoint_id=$1 AND event_type='customer.created'",[ep])).rows[0].n;
- await scanWebhookEvents(30000,1);const partial=await count();assert.ok(partial>=200&&partial<460,'a limited pass queues part of a big window');
- await scanWebhookEvents();await scanWebhookEvents();const total=(await q("SELECT count(*)::int n FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND created_at<now()-interval '30 seconds' AND created_at>now()-interval '2 hours' AND email NOT LIKE '%@deleted.invalid'",[A.org,A.seller])).rows[0].n;
+ await scanWebhookEvents({pageSize:200,maxPages:1});const partial=await count();assert.ok(partial>=200&&partial<460,'a limited pass queues part of a big window');
+ await scanWebhookEvents();await scanWebhookEvents();const total=(await q("SELECT count(*)::int n FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND created_at<=now() AND created_at>now()-interval '2 hours' AND email NOT LIKE '%@deleted.invalid'",[A.org,A.seller])).rows[0].n;
  assert.equal(await count(),total,'every event queued exactly once, however many times the window is read');
  // ---- an impersonation never outlives the session it started from
  const raw=randomBytes(32).toString('hex'),th=createHash('sha256').update(raw).digest('hex');await q("INSERT INTO web_sessions VALUES($1,$2,$3,$4,$5,now()+interval '2 minutes')",[th,'c'.repeat(64),A.org,A.seller,A.admin]);

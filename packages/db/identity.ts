@@ -40,22 +40,32 @@ export async function registerCustomer(sellerId:string,input:{name:string;email:
 // Email verification: single-use, hashed, 24h tokens. Resends are limited to one per minute per account.
 export async function issueEmailVerification(email:string):Promise<{raw:string;email:string}|null>{
  return withSystem(async()=>{
-  const u=await pool.query('SELECT id,email,email_verified_at FROM users WHERE email=$1',[email.trim().toLowerCase()]);if(!u.rowCount||u.rows[0].email_verified_at)return null;
+  const u=await pool.query('SELECT id,email,(email_verified_at IS NOT NULL AND email_verified_via IS NOT NULL) AS proven FROM users WHERE email=$1',[email.trim().toLowerCase()]);if(!u.rowCount||u.rows[0].proven)return null;
   const recent=await pool.query("SELECT 1 FROM email_verifications WHERE user_id=$1 AND created_at>now()-interval '1 minute'",[u.rows[0].id]);if(recent.rowCount)return null;
   const raw=token();await pool.query("INSERT INTO email_verifications(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '24 hours')",[digest(raw),u.rows[0].id]);return {raw,email:u.rows[0].email as string};
  });
 }
-export async function verifyEmail(raw:string){
+// Confirming the mailbox is also how the owner takes the account over: whoever created it first may have chosen the password (or be signed in, or have enrolled their own
+// authenticator), so the person who proves they own the mailbox must set a new password, and everything the earlier holder had is cleared.
+export async function verifyEmail(raw:string,newPassword:string){
  if(!/^[a-f0-9]{64}$/.test(raw))throw Error('invalid_verification');
+ if(!validPassword(newPassword))throw Error('invalid_password');
+ const hash=await hashPassword(newPassword);
  return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
   const r=await c.query('SELECT user_id FROM email_verifications WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw Error('invalid_verification');
-  await c.query('UPDATE email_verifications SET used_at=now() WHERE token_hash=$1',[digest(raw)]);await c.query('UPDATE users SET email_verified_at=coalesce(email_verified_at,now()) WHERE id=$1',[r.rows[0].user_id]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});
+  const uid=r.rows[0].user_id as string;
+  await c.query('UPDATE email_verifications SET used_at=now() WHERE token_hash=$1',[digest(raw)]);
+  await c.query("UPDATE users SET password_hash=$2,email_verified_at=now(),email_verified_via='platform_mail' WHERE id=$1",[uid,hash]);
+  await c.query('DELETE FROM web_sessions WHERE user_id=$1',[uid]);
+  for(const t of ['user_totp','user_totp_setup','user_recovery_codes','password_reset_requests'])await c.query('DELETE FROM '+t+' WHERE user_id=$1',[uid]);
+  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) SELECT m.organisation_id,gen_random_uuid(),$1,'identity.verified',$2 FROM memberships m WHERE m.user_id=$1 LIMIT 1",[uid,JSON.stringify({via:'platform_mail'})]);
+  await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});
 }
-export async function isEmailVerified(userId:string){return (await pool.query('SELECT email_verified_at FROM users WHERE id=$1',[userId])).rows[0]?.email_verified_at!=null;}
+export async function isEmailVerified(userId:string){const r=(await pool.query('SELECT email_verified_at,email_verified_via FROM users WHERE id=$1',[userId])).rows[0];return r?.email_verified_at!=null&&r?.email_verified_via!=null;}
 export const verificationRequired=()=>process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&Boolean(process.env.SMTP_HOST&&process.env.SMTP_FROM);
 export async function joinStorefront(userId:string,sellerId:string,acceptTerms=false){
  return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
-  const u=await c.query('SELECT email,email_verified_at FROM users WHERE id=$1',[userId]);if(!u.rowCount)throw Error('forbidden');
+  const u=await c.query('SELECT email,(email_verified_at IS NOT NULL AND email_verified_via IS NOT NULL) AS proven FROM users WHERE id=$1',[userId]);if(!u.rowCount)throw Error('forbidden');
   const s=await c.query("SELECT s.organisation_id,coalesce(r.enabled,false) AS enabled,coalesce(r.daily_cap,100) AS cap FROM sellers s LEFT JOIN storefront_registration r ON (r.organisation_id,r.seller_id)=(s.organisation_id,s.id) WHERE s.id=$1 FOR UPDATE OF s",[sellerId]);
   if(s.rowCount!==1||!s.rows[0].enabled)throw Error('registration_unavailable');const org=s.rows[0].organisation_id as string;
   const existing=await c.query('SELECT role FROM memberships WHERE organisation_id=$1 AND seller_id=$2 AND user_id=$3',[org,sellerId,userId]);if(existing.rowCount){await c.query('COMMIT');return {joined:false};}
@@ -64,7 +74,7 @@ export async function joinStorefront(userId:string,sellerId:string,acceptTerms=f
   const cid=randomUUID();
   const made=await c.query('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5) ON CONFLICT(organisation_id,seller_id,email) DO NOTHING RETURNING id',[org,sellerId,cid,u.rows[0].email,u.rows[0].email.split('@')[0]]);
   // A customer record that already existed (imported or created by the seller) may hold a plan. Only someone who has proved they own that mailbox may take it over; otherwise they use the activation link the seller gives them.
-  if(!made.rowCount&&!u.rows[0].email_verified_at)throw Error('verification_required');
+  if(!made.rowCount&&!u.rows[0].proven)throw Error('verification_required');
   const acct=await c.query('SELECT id FROM customer_accounts WHERE organisation_id=$1 AND seller_id=$2 AND email=$3',[org,sellerId,u.rows[0].email]);
   const link=await c.query('SELECT 1 FROM customer_user_links WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[org,sellerId,acct.rows[0].id]);if(link.rowCount)throw Error('registration_unavailable');
   await c.query("INSERT INTO memberships VALUES($1,$2,$3,'customer')",[org,sellerId,userId]);await c.query('INSERT INTO customer_user_links VALUES($1,$2,$3,$4)',[org,sellerId,acct.rows[0].id,userId]);

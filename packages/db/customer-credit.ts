@@ -8,6 +8,11 @@ export function creditToApply(payableMinor:number,balanceMinor:bigint,currency?:
  if(!Number.isSafeInteger(payableMinor)||payableMinor<0)throw Error('invalid_amount');
  const room=BigInt(Math.max(0,payableMinor-(currency?minChargeMinor(currency):MIN_CHARGE_MINOR)));const use=balanceMinor<room?balanceMinor:room;return use>0n?use:0n;
 }
+// Credit operations for one customer and currency are serialised: preparing a checkout (which spends credit) and settling one (which makes the spending final) take this
+// lock for the rest of their transaction, so neither can read a balance the other is about to change.
+export async function lockCreditAccount(c:Pick<PoolClient,'query'>,org:string,seller:string,customer:string,currency:string){
+ await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['credit:'+org+':'+seller+':'+customer+':'+currency]);
+}
 export async function creditBalance(c:Pick<PoolClient,'query'>,org:string,seller:string,customer:string,currency:string){
  const r=await c.query(`SELECT coalesce((SELECT sum(amount_minor) FROM customer_value_credits WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND currency=$4),0)
   - coalesce((SELECT sum(a.amount_minor) FROM customer_credit_applications a JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(a.organisation_id,a.seller_id,a.checkout_id) WHERE a.organisation_id=$1 AND a.seller_id=$2 AND a.customer_id=$3 AND a.currency=$4 AND (q.state='settled' OR (q.state='pending' AND q.expires_at>now()))),0) AS balance`,[org,seller,customer,currency]);
@@ -21,6 +26,7 @@ export async function issueCredit(c:Pick<PoolClient,'query'>,i:{org:string;selle
 // transaction, then recordCreditApplication() once the checkout row exists.
 export async function applyCredit(c:Pick<PoolClient,'query'>,org:string,seller:string,customer:string,currency:string,payableMinor:number){
  const direct=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",[org,seller]);if(!direct.rowCount)return {amount:payableMinor,credited:0};
+ await lockCreditAccount(c,org,seller,customer,currency);
  const use=creditToApply(payableMinor,await creditBalance(c,org,seller,customer,currency),currency);return {amount:payableMinor-Number(use),credited:Number(use)};
 }
 export async function recordCreditApplication(c:Pick<PoolClient,'query'>,org:string,seller:string,checkout:string,customer:string,currency:string,credited:number){

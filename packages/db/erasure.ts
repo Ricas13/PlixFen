@@ -30,7 +30,7 @@ async function eraseCustomerInner(a:{organisationId:string;sellerId:string;custo
    if(!(await c.query('SELECT 1 FROM memberships WHERE user_id=$1',[u])).rowCount){
     await c.query('DELETE FROM web_sessions WHERE user_id=$1',[u]);
     for(const [i,t] of ['password_reset_requests','email_verifications','user_totp','user_recovery_codes'].entries())await tryStep(c,'er'+i,'DELETE FROM '+t+' WHERE user_id=$1',[u]);
-    await c.query('UPDATE users SET email=$2,password_hash=NULL,email_verified_at=NULL WHERE id=$1',[u,erasedEmail(u)]);anonymised=true;
+    await c.query('UPDATE users SET email=$2,password_hash=NULL,email_verified_at=NULL,email_verified_via=NULL WHERE id=$1',[u,erasedEmail(u)]);anonymised=true;
    }
    await tryStep(c,'act','UPDATE portal_activity SET address=NULL,user_agent=NULL WHERE user_id=$1 AND organisation_id=$2',[u,a.organisationId]);
    await tryStep(c,'terms','DELETE FROM terms_acceptances WHERE user_id=$1 AND organisation_id=$2 AND seller_id=$3',[u,a.organisationId,a.sellerId]);
