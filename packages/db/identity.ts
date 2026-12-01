@@ -47,19 +47,31 @@ export async function issueEmailVerification(email:string):Promise<{raw:string;e
 }
 // Confirming the mailbox is also how the owner takes the account over: whoever created it first may have chosen the password (or be signed in, or have enrolled their own
 // authenticator), so the person who proves they own the mailbox must set a new password, and everything the earlier holder had is cleared.
+// The user's row is locked first, so two links redeemed at the same moment are handled one after the other; the first one used voids EVERY outstanding link for the
+// person (any of them could otherwise reset the password and remove an authenticator later), and an identity that is already verified is never "initially verified" again.
 export async function verifyEmail(raw:string,newPassword:string){
  if(!/^[a-f0-9]{64}$/.test(raw))throw Error('invalid_verification');
  if(!validPassword(newPassword))throw Error('invalid_password');
  const hash=await hashPassword(newPassword);
- return withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
-  const r=await c.query('SELECT user_id FROM email_verifications WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw Error('invalid_verification');
-  const uid=r.rows[0].user_id as string;
-  await c.query('UPDATE email_verifications SET used_at=now() WHERE token_hash=$1',[digest(raw)]);
+ let refused=false;
+ await withSystem(async()=>{const c=await pool.connect();try{await c.query('BEGIN');
+  const first=await c.query('SELECT user_id FROM email_verifications WHERE token_hash=$1',[digest(raw)]);if(!first.rowCount)throw Error('invalid_verification');
+  const uid=first.rows[0].user_id as string;
+  const user=await c.query('SELECT (email_verified_at IS NOT NULL AND email_verified_via IS NOT NULL) AS proven FROM users WHERE id=$1 FOR UPDATE',[uid]);if(!user.rowCount)throw Error('invalid_verification');
+  // Checked again now that this transaction holds the lock: a competing redemption may have used the link while this one waited.
+  const link=await c.query('SELECT 1 FROM email_verifications WHERE token_hash=$1 AND user_id=$2 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw),uid]);if(!link.rowCount)throw Error('invalid_verification');
+  await c.query('UPDATE email_verifications SET used_at=now() WHERE user_id=$1 AND used_at IS NULL',[uid]);
+  if(user.rows[0].proven){refused=true;await c.query('COMMIT');return;} // already verified: the stray link is voided and changes nothing else
   await c.query("UPDATE users SET password_hash=$2,email_verified_at=now(),email_verified_via='platform_mail' WHERE id=$1",[uid,hash]);
   await c.query('DELETE FROM web_sessions WHERE user_id=$1',[uid]);
   for(const t of ['user_totp','user_totp_setup','user_recovery_codes','password_reset_requests'])await c.query('DELETE FROM '+t+' WHERE user_id=$1',[uid]);
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) SELECT m.organisation_id,gen_random_uuid(),$1,'identity.verified',$2 FROM memberships m WHERE m.user_id=$1 LIMIT 1",[uid,JSON.stringify({via:'platform_mail'})]);
-  await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}});
+  await c.query('COMMIT');}catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}});
+ if(refused)throw Error('invalid_verification');
+}
+// Explicit trust for the account an operator named in the deployment (BOOTSTRAP_EMAIL): only an existing administrator can be trusted this way, never a customer.
+export async function trustOperatorIdentity(email:string):Promise<boolean>{
+ return withSystem(async()=>{const r=await pool.query("UPDATE users u SET email_verified_at=coalesce(email_verified_at,now()),email_verified_via='operator' WHERE u.email=$1 AND EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.role='admin') AND (u.email_verified_at IS NULL OR u.email_verified_via IS NULL) RETURNING u.id",[email.trim().toLowerCase()]);return Boolean(r.rowCount);});
 }
 export async function isEmailVerified(userId:string){const r=(await pool.query('SELECT email_verified_at,email_verified_via FROM users WHERE id=$1',[userId])).rows[0];return r?.email_verified_at!=null&&r?.email_verified_via!=null;}
 export const verificationRequired=()=>process.env.REQUIRE_EMAIL_VERIFICATION==='true'&&Boolean(process.env.SMTP_HOST&&process.env.SMTP_FROM);

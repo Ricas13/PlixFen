@@ -28,7 +28,9 @@ type AnyQuery=(...args:any[])=>Promise<any>;
 // An idle connection that the server drops (failover, restart) emits 'error'; without a listener that would crash the process.
 // Every connection runs in UTC regardless of the server's default: calendar-day intervals ('30 days') are DST-aware in a local time zone and would
 // make subscription periods 30 days +/- 1 hour, and date_trunc/::date would cut days at local midnight. (Works through poolers that reject startup options.)
-for(const p of new Set([systemPool,tenantPool]))p.on('connect',c=>{c.query("SET TIME ZONE 'UTC'").catch(()=>{});});
+// Also: a session may not sit idle inside a transaction for more than 5 minutes. Row timestamps are taken when a transaction starts, so a transaction that lingers would commit rows
+// "in the past" that readers that already moved on would miss (the outbound webhook scanner re-reads the last 15 minutes to catch these; this keeps the lag well inside that).
+for(const p of new Set([systemPool,tenantPool]))p.on('connect',c=>{c.query("SET TIME ZONE 'UTC'").catch(()=>{});c.query("SET idle_in_transaction_session_timeout='5min'").catch(()=>{});});
 for(const p of new Set([systemPool,tenantPool]))p.on('error',e=>console.warn('Idle database connection lost; the pool will reconnect:',(e as {code?:string}).code??e.name));
 // Errors that mean "the server was not reachable / was going away" (safe to retry before a statement has run, and for plain reads).
 export const transientDbError=(e:unknown)=>{const x=e as {code?:string;message?:string};return ['ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EPIPE','57P01','57P02','57P03','08000','08001','08003','08004','08006'].includes(x?.code??'')||/Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error/.test(x?.message??'');};
@@ -102,9 +104,13 @@ export async function tenantIsolationProblems(q:Rows):Promise<string[]>{
   if(!mine.length){out.push('Table '+t+' has no policy that applies to role '+me.name);continue;}
   const weak=mine.filter(p=>(p.cmd!=='INSERT'&&!/app_org\(\)/.test(String(p.qual??'')))||(p.cmd!=='SELECT'&&p.cmd!=='DELETE'&&!/app_org\(\)/.test(String(p.with_check??p.qual??''))));
   if(weak.length)out.push('Table '+t+' has a policy that does not separate tenants (it does not compare organisation_id with the request\'s organisation)');}
- // Live probe, rolled back: pretend to be a request for an organisation that does not exist; nothing may be visible.
+ // Live probe, rolled back: pretend to be a request for an organisation that does not exist; nothing may be visible. Each table is probed inside its own savepoint, so a refused
+ // statement does not leave the transaction aborted and hide the tables after it. "Permission denied" is the expected answer for a table the role cannot read (nothing is visible);
+ // any other error means the probe could not be trusted, so it fails startup instead of being ignored.
  await q('BEGIN');try{await q("SELECT set_config('app.org_id',$1,true)",['00000000-0000-4000-8000-00000000dead']);
-  for(const t of guarded){let leaked:any[]=[];try{leaked=await q('SELECT 1 FROM public."'+t.replace(/"/g,'""')+'" WHERE organisation_id IS DISTINCT FROM $1::uuid LIMIT 1',['00000000-0000-4000-8000-00000000dead']);}catch{/* no privilege: nothing visible */}
+  for(const t of guarded){await q('SAVEPOINT tenant_probe');let leaked:any[]=[];
+   try{leaked=await q('SELECT 1 FROM public."'+t.replace(/"/g,'""')+'" WHERE organisation_id IS DISTINCT FROM $1::uuid LIMIT 1',['00000000-0000-4000-8000-00000000dead']);await q('RELEASE SAVEPOINT tenant_probe');}
+   catch(e:any){await q('ROLLBACK TO SAVEPOINT tenant_probe');if(e?.code!=='42501')throw Error('Live isolation probe failed unexpectedly on table '+t+' ('+(e?.code??'unknown')+': '+String(e?.message??e).slice(0,120)+')');}
    if(leaked.length)out.push('Live probe: rows of table '+t+' are visible to a request for a different organisation (policy leak)');}
  }finally{await q('ROLLBACK').catch(()=>{});}
  return out;

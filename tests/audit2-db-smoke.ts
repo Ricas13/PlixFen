@@ -29,7 +29,7 @@ try{
   for(const p of ['/verify-email','/reset-password','/activate'])assert.ok(!new RegExp('returnOrigin\\(\\)\\s*\\+\\s*[\'"]'+p).test(src),'no secret link built from the request origin: '+p);
  });
  // ================= 2. verification provenance, safe migration, and no account pre-hijacking
- await S.run('2a migration: unproven verifications are revoked, proven ones are recorded',async()=>{
+ await S.run('2a migration: verifications without recorded provenance are withdrawn',async()=>{
   const sql=mig('071_verification_provenance.sql');
   const mk=async(email:string,verified:boolean)=>{const id=R();await q('INSERT INTO users(id,email,password_hash,email_verified_at) VALUES($1,$2,$3,$4)',[id,email,'x',verified?new Date():null]);return id;};
   const viaInvite=await mk('inv-'+R().slice(0,8)+'@m.test',true),viaMail=await mk('mail-'+R().slice(0,8)+'@m.test',true),legacy=await mk('leg-'+R().slice(0,8)+'@m.test',true);
@@ -39,7 +39,7 @@ try{
   await q(sql);await q(sql); // safe to run twice
   const row=async(id:string)=>(await q('SELECT email_verified_at,email_verified_via FROM users WHERE id=$1',[id])).rows[0];
   assert.equal((await row(viaInvite)).email_verified_at,null,'a verification that only came from a seller-issued link is revoked');
-  assert.equal((await row(viaMail)).email_verified_via,'platform_mail');assert.equal((await row(legacy)).email_verified_via,'legacy','otherwise-unexplained verifications are kept, labelled');
+  assert.equal((await row(viaMail)).email_verified_at,null,'a consumed link of unknown origin (it may have gone through a seller\'s mail server) is not trusted');assert.equal((await row(legacy)).email_verified_at,null,'old unexplained verifications are withdrawn too');
  });
  await S.run('2b confirming the mailbox takes control away from whoever set the password first',async()=>{
   const victim='victim-'+R().slice(0,8)+'@pre.test',attackerPw='Attacker-chosen-password-1',ownerPw='Mailbox-owner-new-password-2',uid=R();
