@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {pool,migrate} from '../packages/db/connection.ts';
+import {hashPassword} from '../packages/domain/passwords.ts';
+import {beginTotp,confirmTotp,verifySecondFactor,securityStatus,disableTotp,needsMfaEnrollment,requiresPrivilegedMfa} from '../packages/db/mfa.ts';
+import {totpAt} from '../packages/domain/totp.ts';
+import {createTenant,platformOverview,snapshotPlatformUsage} from '../packages/db/platform.ts';
+import {redeemInvite} from '../packages/db/invitations.ts';
+process.env.AUTH_ENCRYPTION_KEY='a'.repeat(64);
+await migrate();const org=randomUUID(),seller=randomUUID(),user=randomUUID(),password='test-password-security-1234',email=user+'@example.test';
+try{
+ await pool.query('INSERT INTO organisations VALUES($1,$2)',[org,'Security CI']);
+ await pool.query("INSERT INTO sellers VALUES($1,$2,'admin')",[org,seller]);
+ await pool.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3)',[user,email,await hashPassword(password)]);
+ await pool.query("INSERT INTO memberships VALUES($1,$2,$3,'admin')",[org,seller,user]);
+ await assert.rejects(beginTotp(user,'wrong-password'),/invalid_password/);
+ process.env.REQUIRE_PRIVILEGED_MFA='true';assert.equal(await needsMfaEnrollment(user),true);
+ const secret=await beginTotp(user,password),now=Date.now(),counter=Math.floor(now/30000);
+ await assert.rejects(confirmTotp(user,'not-otp',now),/invalid_otp/);
+ const codes=await confirmTotp(user,totpAt(secret,counter),now);
+ assert.equal((await securityStatus(user)).enabled,true);
+ assert.equal(await verifySecondFactor(user,totpAt(secret,counter),now),false);
+ assert.equal(await verifySecondFactor(user,totpAt(secret,counter+1),now+30000),true);
+ assert.equal(await verifySecondFactor(user,codes[0]!),true);
+ assert.equal(await verifySecondFactor(user,codes[0]!),false);
+ assert.equal((await securityStatus(user)).recoveryCodes,7);
+ assert.equal(await needsMfaEnrollment(user),false);await assert.rejects(disableTotp(user,password,codes[1]!),/mfa_required/);process.env.REQUIRE_PRIVILEGED_MFA='false';assert.equal(await requiresPrivilegedMfa(user),false);await disableTotp(user,password,codes[1]!);assert.equal((await securityStatus(user)).enabled,false);
+ await assert.rejects(createTenant(user,'Unauthorized',randomUUID()+'@example.test'),/forbidden/);
+ await pool.query('INSERT INTO platform_operators(user_id) VALUES($1)',[user]);
+ const targetEmail=randomUUID()+'@example.test',invite=await createTenant(user,'Isolated tenant',targetEmail);await redeemInvite(invite,password);await assert.rejects(redeemInvite(invite,password),/invalid_invite/);
+ const target=await pool.query("SELECT m.organisation_id,m.seller_id,m.role,u.id FROM memberships m JOIN users u ON u.id=m.user_id WHERE u.email=$1",[targetEmail]);assert.equal(target.rows[0].role,'admin');assert.notEqual(target.rows[0].organisation_id,org);assert.notEqual(target.rows[0].seller_id,seller);
+ await assert.rejects(platformOverview(target.rows[0].id),/forbidden/);
+ assert.ok((await platformOverview(user)).some(t=>t.id===target.rows[0].organisation_id));
+ await snapshotPlatformUsage();const usage=await pool.query('SELECT 1 FROM platform_usage_daily WHERE organisation_id=$1',[target.rows[0].organisation_id]);assert.equal(usage.rowCount,1);
+ console.log('MFA, recovery, platform onboarding and tenant isolation checks passed');
+}finally{await pool.end();}

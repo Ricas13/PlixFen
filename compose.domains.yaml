@@ -1,0 +1,31 @@
+# Optional overlay: serves sellers' verified custom domains with automatic HTTPS (Caddy on-demand TLS).
+# Use:  docker compose -f compose.yaml -f compose.domains.yaml up -d
+# Certificates are requested only for hostnames the app reports as verified (the `ask` endpoint), never for arbitrary names.
+# Required in .env: PLATFORM_DOMAIN (your platform host, no scheme), PUBLIC_ORIGIN=https://<PLATFORM_DOMAIN>, COOKIE_SECURE=true,
+# TLS_ASK_TOKEN (16+ random characters), CUSTOM_DOMAIN_TARGET (a DNS name sellers CNAME to, pointing at this server) and/or CUSTOM_DOMAIN_IPS.
+services:
+  app:
+    environment:
+      TRUSTED_PROXY_HOPS: "1"
+      COOKIE_SECURE: "true"
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PLATFORM_DOMAIN: "${PLATFORM_DOMAIN:?Set PLATFORM_DOMAIN in .env}"
+      TLS_ASK_TOKEN: "${TLS_ASK_TOKEN:?Set TLS_ASK_TOKEN in .env}"
+    volumes:
+      - ./deploy/Caddyfile.domains:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  caddy_data:
+  caddy_config:

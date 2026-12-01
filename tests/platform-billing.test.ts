@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {billingPeriod,platformBill} from '../packages/domain/platform-billing.ts';
+test('billing period counts partial and leap months without guessing missing usage',()=>{assert.deepEqual(billingPeriod('2028-02-10'),{start:'2028-02-10',end:'2028-03-01',days:20});assert.throws(()=>billingPeriod('2027-02-30'));});
+test('explicit peak and daily-average prices use integer minor units',()=>{assert.equal(platformBill([1,2,3],100n,50n,'peak').total,250n);assert.equal(platformBill([1,2,3],100n,50n,'daily_average').total,200n);assert.equal(platformBill([0,1,1],0n,100n,'daily_average').total,67n);assert.throws(()=>platformBill([],0n,100n,'peak'));});

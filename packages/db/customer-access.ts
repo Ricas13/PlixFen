@@ -1,0 +1,6 @@
+import {pool} from './connection.ts';
+// The signed-in customer's current access in plain terms: plan, streams, libraries and end date (null when they have none).
+export async function customerAccess(org:string,seller:string,user:string){
+ const r=(await pool.query("SELECT v.name,v.streams,s.period_end,s.state,s.cancel_at_period_end,ARRAY(SELECT g.name FROM plan_libraries pl JOIN library_groups g ON (g.organisation_id,g.id)=(pl.organisation_id,pl.group_id) WHERE (pl.organisation_id,pl.seller_id,pl.version_id)=(s.organisation_id,s.seller_id,s.version_id) ORDER BY g.name) AS libs FROM customer_user_links l JOIN commercial_subscriptions s ON (s.organisation_id,s.seller_id,s.customer_id)=(l.organisation_id,l.seller_id,l.customer_id) JOIN plan_versions v ON (v.organisation_id,v.seller_id,v.id)=(s.organisation_id,s.seller_id,s.version_id) WHERE l.organisation_id=$1 AND l.seller_id=$2 AND l.user_id=$3 AND s.state IN ('paid','trial') AND s.period_end>now() ORDER BY s.period_end DESC LIMIT 1",[org,seller,user])).rows[0];
+ return r?{name:r.name as string,streams:Number(r.streams),libs:r.libs as string[],state:r.state as string,period_end:r.period_end as Date,cancel_at_period_end:Boolean(r.cancel_at_period_end)}:null;
+}

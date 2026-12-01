@@ -1,0 +1,11 @@
+# Prometheus scrape config fragment for an EXTERNAL probe (run Prometheus + blackbox_exporter outside your own network, or use a hosted uptime service).
+scrape_configs:
+- job_name: plixfen-health
+  metrics_path: /probe
+  params: {module: [http_2xx]}
+  static_configs:
+  - targets: ['https://plix.example.com/health']
+  relabel_configs:
+  - {source_labels: [__address__], target_label: __param_target}
+  - {source_labels: [__param_target], target_label: instance}
+  - {target_label: __address__, replacement: 'blackbox-exporter:9115'}

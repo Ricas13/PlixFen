@@ -13,12 +13,28 @@ jobs:
       - run: npm install --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - name: Validate Compose files
+        env:
+          POSTGRES_PASSWORD: ci-only-test-password
+          PG_RUNTIME_PASSWORD: ci-only-separate-runtime-password-123
+          PG_SYSTEM_PASSWORD: ci-only-separate-system-password-456
+          PLATFORM_DOMAIN: platform.example.test
+          TLS_ASK_TOKEN: ci-only-tls-ask-token-123456
+        run: |
+          docker compose config -q
+          docker compose -f compose.yaml -f compose.secure.yaml config -q
+          docker compose -f compose.yaml -f compose.domains.yaml config -q
+          INSTANCE_ID=n1 PGHOST=db PGPASSWORD=x AUTH_ENCRYPTION_KEY=a MEDIA_ENCRYPTION_KEY=b docker compose -f deploy/ha/node.compose.yaml config -q
+          docker run --rm -v "$PWD/deploy/ha/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy:2.9 haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/m:ro" prom/prometheus:latest check rules /m/prometheus-alerts.yml
+          bash -n scripts/upgrade.sh
   docker:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: ci-only-test-password
       BOOTSTRAP_EMAIL: admin@example.test
       BOOTSTRAP_PASSWORD: test-password-very-long
+      METRICS_TOKEN: ci-only-metrics-token-1234567890
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up --build -d --wait
@@ -26,11 +42,125 @@ jobs:
       - run: |
           curl --fail http://127.0.0.1:3000/health
           node tests/admin-smoke.mjs
+          node tests/branding-web-smoke.mjs
+          node tests/metrics-web-smoke.mjs
+          # Real-browser workflow (login CSRF/origin, CSP, iOS navigation, sheet, title collapse)
+          mkdir -p "$RUNNER_TEMP/pw" && (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright >/dev/null && npx playwright install --with-deps chromium >/dev/null)
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/ios.mjs
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/registration.mjs
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/onboarding.mjs
+          TOUR_SQL="docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen" PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/tour.mjs
+          TOUR_SQL="docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen" PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/impersonation.mjs
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/motion.mjs
+          PLAYWRIGHT_REQUIRE_FROM="$RUNNER_TEMP/pw/" node tests/browser/fusion.mjs
+          node tests/login-throttle-web-smoke.mjs
+          # The throttle now lives in the database, so clear the lock this test deliberately created before later steps sign in from the same address.
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
+          docker compose exec -T app node --experimental-strip-types tests/commerce-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/platform-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/security-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/password-reset-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/paypal-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/paypal-recurring-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/wholesale-refund-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/reconciliation-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/inbox-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/identity-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/platform-invoicing-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/audit-search-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/key-rotation-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/recurring-changes-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/seerr-enforcement-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/customer-credit-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/onboarding-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/streams-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/custom-domains-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/growth-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/currency-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/seller-smtp-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/ops-alerts-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/exports-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/fusion-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/manual-access-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/disputes-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/customer-import-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/terms-erasure-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/payment-exceptions-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/impersonation-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/config-check-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/seller-tax-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/broadcast-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/developer-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/access-explain-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/diagnostics-sharing-db-smoke.ts
+          docker compose exec -T -e LOAD_SCALE=0.1 app node --experimental-strip-types tests/load/load-test.ts --enforce
+          docker compose exec -T app node tests/ha-smoke.mjs
+          docker compose exec -T app node --experimental-strip-types tests/analytics-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/fusion-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/workflows-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/impersonation-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/security-review-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/support-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/broadcast-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/developer-web-smoke.ts
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
+          docker compose exec -T app node --experimental-strip-types tests/journeys-web-smoke.ts
+          docker compose exec -T app node tests/disconnect-smoke.mjs
+          docker compose exec -T -e FUZZ_ROUNDS=2 app node tests/tools/route-fuzz.mjs
+          docker compose exec -T app node tests/tools/xss-crawl.mjs
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
+          docker compose exec -T app node --experimental-strip-types tests/custom-domain-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/platform-billing-db-smoke.ts
           docker compose restart app
           docker compose up -d --wait
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "SELECT 1 FROM plan_versions WHERE name='Essential';"
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c 'SELECT count(*) FROM plan_versions;'
+      - name: Isolated backup and restore drill
+        run: |
+          bash scripts/backup.sh "$RUNNER_TEMP/plixfen.dump"
+          bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen_restore_ci
+          docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen_restore_ci -c "SELECT count(*) FROM payment_transactions;"
+          if bash scripts/restore-drill.sh "$RUNNER_TEMP/plixfen.dump" plixfen; then exit 1; fi
+      - name: Encrypted backup and restore drill
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y age rclone
+          age-keygen -o "$RUNNER_TEMP/restore-key" 2>/dev/null
+          age-keygen -y "$RUNNER_TEMP/restore-key" > "$RUNNER_TEMP/recipients"
+          bash scripts/backup-encrypted.sh "$RUNNER_TEMP/recipients" "$RUNNER_TEMP/fixture.dump.age"
+          bash scripts/restore-encrypted-drill.sh "$RUNNER_TEMP/restore-key" "$RUNNER_TEMP/fixture.dump.age" plixfen_restore_encrypted
+          mkdir -m 700 "$RUNNER_TEMP/offsite" "$RUNNER_TEMP/staging"
+          export PLIXFEN_BACKUP_RECIPIENTS="$RUNNER_TEMP/recipients" PLIXFEN_BACKUP_STAGING="$RUNNER_TEMP/staging" PLIXFEN_BACKUP_REMOTE=":local:$RUNNER_TEMP/offsite"
+          # Use a named local remote for a deterministic, network-free test.
+          printf '[fixture]\ntype = local\n' > "$RUNNER_TEMP/rclone.conf"
+          export RCLONE_CONFIG="$RUNNER_TEMP/rclone.conf" PLIXFEN_BACKUP_REMOTE="fixture:$RUNNER_TEMP/offsite"
+          bash scripts/backup-offsite.sh
+          test "$(find "$RUNNER_TEMP/offsite" -name '*.dump.age' | wc -l)" -eq 1
+          docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U plixfen -d plixfen -tAc "SELECT count(*) FROM backup_reports WHERE ok" | grep -qx 1
+      - name: Hardened runtime role
+        env:
+          PG_RUNTIME_PASSWORD: ci-only-separate-runtime-password-123
+          PG_SYSTEM_PASSWORD: ci-only-separate-system-password-456
+        run: |
+          docker compose stop app worker
+          docker compose -f compose.yaml -f compose.secure.yaml run --rm migrator
+          docker compose -f compose.yaml -f compose.secure.yaml run --rm --no-deps app node --experimental-strip-types tests/runtime-role-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml run --rm --no-deps app node --experimental-strip-types tests/rls-db-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml up -d --wait
+          curl --fail http://127.0.0.1:3000/health
+          # Authenticated workflows with tenant requests running under row-level security.
+          node tests/rls-web-smoke.mjs
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/tenant-attack-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/fusion-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/impersonation-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/security-review-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/support-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/broadcast-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/developer-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/journeys-web-smoke.ts
       - if: failure()
         run: docker compose logs
       - if: always()
-        run: docker compose down -v
+        run: docker compose down -v --remove-orphans

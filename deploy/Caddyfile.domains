@@ -1,0 +1,17 @@
+{
+	on_demand_tls {
+		# Caddy appends ?domain=<name>; the app answers 200 only for the platform host and verified seller domains.
+		ask http://app:3000/internal/tls-allowed?token={$TLS_ASK_TOKEN}
+	}
+}
+
+# Platform host and every verified seller domain. Unknown names get no certificate.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy app:3000 {
+		# Preserve the original Host (the CSRF origin check compares Origin with Host).
+		header_up Host {host}
+	}
+}

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+const base='http://127.0.0.1:3000';
+const request=(path,opts={})=>fetch(base+path,{redirect:'manual',...opts});
+const post=(path,fields,cookie)=>request(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base,Cookie:cookie},body:new URLSearchParams(fields)});
+const login=await request('/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body:new URLSearchParams({email:'admin@example.test',password:'test-password-very-long'})});
+const cookie=login.headers.get('set-cookie').split(';')[0];
+const page=await (await request('/storefront',{headers:{Cookie:cookie}})).text();
+const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
+const seller=page.match(/href="\/shop\/([0-9a-f-]{36})"/)[1];
+assert.equal((await post('/storefront/branding',{csrf,name:'Neon TV',accent:'#ffff00',logo:''},cookie)).status,400,'low contrast rejected');
+assert.equal((await post('/storefront/branding',{csrf,name:'Neon TV',accent:'#0a7d3b',logo:'http://x.test/a.png'},cookie)).status,400,'http logo rejected');
+assert.equal((await post('/storefront/branding',{csrf:'bad',name:'Neon TV',accent:'#0a7d3b',logo:''},cookie)).status,403,'csrf');
+assert.equal((await post('/storefront/branding',{csrf,name:'Neon TV',accent:'#0a7d3b',logo:'https://cdn.example.test/l.png'},cookie)).status,303);
+const css=await (await request(`/shop/${seller}/brand.css`)).text();assert.equal(css,':root{--accent:#0a7d3b}');
+const shop=await (await request(`/shop/${seller}`)).text();assert.match(shop,/Neon TV/);assert.match(shop,/cdn\.example\.test\/l\.png/);
+assert.equal((await post('/storefront/branding',{csrf,name:'<b>x',accent:'#0a7d3b',logo:''},cookie)).status,400);
+console.log('Seller branding workflow verified');
