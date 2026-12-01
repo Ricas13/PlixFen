@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
-import {grantAccess} from './manual-access.ts';
+import {grantAccessInTx} from './manual-access.ts';
 type Actor={organisationId:string;sellerId:string;userId:string};
 export type ExceptionRow={id:string;kind:'unmatched'|'extra_payment'|'amount_differs'|'paid_after_expiry'|'needs_review';provider:string;externalPaymentId:string;amountMinor:number;expectedMinor:number|null;currency:string;detail:string;state:'open'|'resolved';createdAt:Date;resolvedAt:Date|null;resolution:string|null;customer:string|null;subscriptionId:string|null};
 export const kindTitle:Record<ExceptionRow['kind'],string>={unmatched:'Payment not matched to a customer',extra_payment:'Paid twice',amount_differs:'Different amount',paid_after_expiry:'Paid after the checkout expired',needs_review:'Check this one'};
@@ -18,9 +18,17 @@ export async function resolveException(a:Actor,id:string,note:string){
  await pool.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'payment.exception_resolved',$4)",[a.organisationId,randomUUID(),a.userId,JSON.stringify({exceptionId:id})]);
 }
 // Repair for a payment we could not match: give the right customer the plan for the days they paid for. Uses the manual-payment ledger so the money counts in profit.
+// One transaction: the payment is locked, the access and ledger entry are created, and the payment is marked resolved, all together or not at all. A crash at any point
+// leaves the payment open and nothing credited, so it can simply be repaired again; the database also refuses a second grant for the same payment.
 export async function assignUnmatched(a:Actor,id:string,f:{customerId:string;versionId:string;serverId:string;days:string}){
- await requireStaff(a);const e=(await pool.query("SELECT * FROM payment_exceptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='open' AND kind='unmatched'",[a.organisationId,a.sellerId,id])).rows[0];if(!e)throw Error('exception_not_found');
- const out=await grantAccess(a,{customerId:f.customerId,versionId:f.versionId,serverId:f.serverId,days:f.days,kind:'payment',method:'other',amount:(Number(e.amount_minor)/100).toFixed(2),currency:e.currency,note:('Processor payment '+e.external_payment_id).slice(0,200)});
- await pool.query("UPDATE payment_exceptions SET state='resolved',resolved_at=now(),resolved_by=$4,resolution=$5,customer_id=$6,subscription_id=$7 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,id,a.userId,'Access given to the customer',f.customerId,out.subscriptionId]);
- return out;
+ await requireStaff(a);
+ const c=await pool.connect();try{await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+  const e=(await c.query("SELECT * FROM payment_exceptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='open' AND kind='unmatched' FOR UPDATE",[a.organisationId,a.sellerId,id])).rows[0];if(!e)throw Error('exception_not_found');
+  const out=await grantAccessInTx(c,a,{customerId:f.customerId,versionId:f.versionId,serverId:f.serverId,days:f.days,kind:'payment',method:'other',amount:(Number(e.amount_minor)/100).toFixed(2),currency:e.currency,note:('Processor payment '+e.external_payment_id).slice(0,200)},{sourceExceptionId:id});
+  await c.query("UPDATE payment_exceptions SET state='resolved',resolved_at=now(),resolved_by=$4,resolution='Access given to the customer',customer_id=$5,subscription_id=$6 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,id,a.userId,f.customerId,out.subscriptionId]);
+  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'payment.exception_assigned',$4)",[a.organisationId,randomUUID(),a.userId,JSON.stringify({exceptionId:id,grantId:out.id})]);
+  await c.query('COMMIT');return out;
+ }catch(err:any){await c.query('ROLLBACK').catch(()=>{});
+  // Two repairs of the same payment at once: the one that lost sees it already taken.
+  if(err?.code==='40001'||err?.code==='23505')throw Error('exception_not_found');throw err;}finally{c.release();}
 }

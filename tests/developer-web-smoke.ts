@@ -15,6 +15,8 @@ const A=await mkTenant(q),B=await mkTenant(q);
 const api=(path:string,tok?:string,method='GET')=>fetch(base+path,{method,redirect:'manual',headers:tok?{Authorization:'Bearer '+tok}:{}});
 try{
  const admin=await mkSession(A.org,A.seller,A.admin),cust=await mkSession(A.org,A.seller,A.cuser);
+ assert.equal((await raw_('POST','/developers/token/create',admin,{name:'No step-up'})).status,200,'needs the password again first');assert.equal((await q('SELECT count(*)::int n FROM api_tokens WHERE organisation_id=$1',[A.org])).rows[0].n,0,'and nothing was created');
+ await q('UPDATE web_sessions SET stepped_up_at=now() WHERE token_hash=$1',[admin.th]);
  assert.equal((await raw_('GET','/developers',admin)).status,200);assert.equal((await raw_('GET','/developers',cust)).status,403,'customers cannot open it');
  for(const p of ['/developers/token/create','/developers/webhook/add','/developers/webhook/remove'])assert.equal((await raw_('POST',p,cust,{name:'x',url:'https://x.example.com/'})).status,403,'customers cannot post '+p);
  // create a token through the page: shown once, works as a Bearer token

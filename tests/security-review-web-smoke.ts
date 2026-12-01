@@ -47,6 +47,17 @@ try{
  // ---- 6. the configuration check is for platform operators only, and never shows secret values
  r=await raw_('GET','/platform',op);const pg=await r.text();assert.equal(r.status,200);assert.ok(pg.includes('Is this installation set up safely?')&&pg.includes('never show secret values'));for(const name of ['AUTH_ENCRYPTION_KEY','BOOTSTRAP_PASSWORD','PG_SYSTEM_PASSWORD','PG_TENANT_PASSWORD','STRIPE_TEST_SECRET_KEY']){const v=process.env[name];if(v&&v.length>8)assert.ok(!pg.includes(v),'secret not shown: '+name);}
  assert.equal((await raw_('GET','/platform',admin)).status,403,'tenant administrators cannot see platform configuration');
+ // ---- 7. a burst of simultaneous wrong passwords cannot all slip under the limit (the attempt is counted before the password is checked)
+ await q('DELETE FROM rate_limits');
+ {const attempt=()=>fetch(base+'/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body:new URLSearchParams({email:A.admin+'@fx.test',password:'wrong-password-'+R()})}).then(r=>r.status);
+  const codes=await Promise.all(Array.from({length:40},attempt));const checked=codes.filter(c=>c===401).length,refused=codes.filter(c=>c===429).length;assert.ok(checked<=10,'at most 10 guesses were checked ('+checked+')');assert.ok(refused>=30,'the rest were refused ('+refused+')');await q('DELETE FROM rate_limits');}
+ // ---- 8. every route the second-pass review named asks for the password again before doing anything (and the page says so)
+ await q('UPDATE web_sessions SET stepped_up_at=NULL WHERE token_hash=$1',[admin.th]);
+ for(const p of ['/payments/connect','/payments/paypal','/payments/onboard','/funding/purchase','/funding/resume','/resellers/test-funding','/resellers/grant','/wholesale','/operations/hold','/servers/connect','/servers/attest','/platform/finance/issue','/platform/finance/paid','/platform/rate','/platform/generate','/promotions/create','/notifications/save','/domains/add','/import/confirm','/broadcasts/send','/seerr/policy','/disputes/settings','/email/enable']){const r2=await raw_('POST',p,admin,{id:R(),hostname:'x.example.org',data:'a,b@example.test'});const t=await r2.text();assert.equal(r2.status,200,'asks first: '+p+' (got '+r2.status+')');assert.ok(t.includes('Confirm it is you'),'the page is the password prompt: '+p);}
+ for(const kind of ['reseller','support'])assert.ok((await (await raw_('POST','/invite',admin,{kind,target:A.seller,email:'x@y.test'})).text()).includes('Confirm it is you'),'giving someone a staff login asks first: '+kind);
+ // ---- 9. the e-mail confirmation page makes the person choose a password, and refuses a short one or a bad link
+ r=await raw_('GET','/verify-email?token='+'a'.repeat(64),null);assert.equal(r.status,200);{const t=await r.text();assert.ok(t.includes('name="password"')&&t.includes('choose your password'));}
+ r=await raw_('POST','/verify-email',null,{token:'a'.repeat(64),password:'short'},{},false);assert.equal(r.status,400);r=await raw_('POST','/verify-email',null,{token:'a'.repeat(64),password:'a-long-enough-password-123'},{},false);assert.equal(r.status,400,'an unknown link is refused');
  console.log('Security review checks: step-up bypass attempts, CSRF and origin, persistence and data-out blocks while impersonating, session limits verified');
 }finally{
  const soft=async(sql:string,a:unknown[]=[])=>{try{await q(sql,a);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};

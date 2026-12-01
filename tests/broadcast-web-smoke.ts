@@ -18,6 +18,7 @@ try{
  let r=await raw_('GET','/broadcasts',admin);assert.equal(r.status,200);assert.ok((await r.text()).includes('Set up your own email server first'));
  assert.equal((await raw_('GET','/broadcasts',cust)).status,403,'customers cannot open it');
  for(const [p,f] of [['/broadcasts/send',{segment:'all',subject:'x',body:'y'}],['/templates/save',{name:'t',subject:'s',body:'b'}]] as [string,Record<string,string>][]){assert.equal((await raw_('POST',p,cust,f)).status,403,'customers cannot post '+p);}
+ r=await raw_('POST','/broadcasts/send',admin,{segment:'all',subject:'Hi',body:'Hello'});assert.equal(r.status,200,'sending to many people asks for the password again');await q('UPDATE web_sessions SET stepped_up_at=now() WHERE token_hash=$1',[admin.th]);
  r=await raw_('POST','/broadcasts/send',admin,{segment:'all',subject:'Hi',body:'Hello'});assert.equal(r.status,400,'sending without own email is refused with a message');assert.ok((await r.text()).includes('own email server'));
  assert.equal((await raw_('POST','/templates/save',admin,{name:'Welcome',subject:'Hi {{name}}',body:'Hello'})).status,303);
  // the public opt-out works without signing in, needs a valid signed link, and only affects that address at that seller

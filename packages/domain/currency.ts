@@ -23,8 +23,8 @@ export function parseCurrency(input:string):Parsed{
  const raw=input.trim();if(!raw)return {ok:false,reason:'empty'};if(raw.length>20)return {ok:false,reason:'unknown'};
  const up=raw.toUpperCase();if(/^[A-Z]{3}$/.test(up)&&isSupportedCurrency(up))return {ok:true,code:up};
  const f=fold(raw),lower=raw.toLowerCase().replace(/\s+/g,'');
- if(shared[lower])return shared[lower]!.length===1?{ok:true,code:shared[lower]![0]!}:{ok:false,reason:'ambiguous',choices:shared[lower]};
- const a=alias[lower]??alias[f];if(a)return {ok:true,code:a};
+ if(Object.hasOwn(shared,lower))return shared[lower]!.length===1?{ok:true,code:shared[lower]![0]!}:{ok:false,reason:'ambiguous',choices:shared[lower]};
+ const a=(Object.hasOwn(alias,lower)?alias[lower]:undefined)??(Object.hasOwn(alias,f)?alias[f]:undefined);if(a)return {ok:true,code:a};
  const byName=currencies.find(c=>fold(c.name)===f);if(byName)return {ok:true,code:byName.code};
  return {ok:false,reason:'unknown'};
 }
