@@ -11,7 +11,7 @@ const exact=new Set([
  '/operations/override','/operations/hold','/operations/migrate-approve','/operations/migrate-rollback','/operations/migrate-recover','/operations/emby-adopt','/grants/add','/grants/void',
  '/repairs/assign','/repairs/resolve','/import/confirm','/trials/configure','/disputes/settings','/seerr/policy','/seerr/disable','/customers/erase',
  // pointing the platform at something outside it, and standing credentials
- '/domains/add','/domains/remove','/email/save','/email/enable','/email/remove','/seerr/configure','/notifications/save','/servers','/servers/connect','/servers/attest',
+ '/domains/add','/domains/remove','/email/save','/email/enable','/email/remove','/seerr/configure','/notifications/save','/servers/connect','/servers/attest',
  '/developers/token/create','/developers/webhook/add','/developers/webhook/enable','/broadcasts/send',
  // prices that customers will be charged
  '/plans/publish',
@@ -25,6 +25,7 @@ export const stepUpExempt:Record<string,string>={
  '/checkout/test':'customer','/checkout/extend':'customer','/checkout/change':'customer','/checkout/cancel':'customer','/checkout/resume':'customer','/checkout/paypal-capture':'customer','/recurring/payment-method':'customer','/recurring/restore':'customer','/recurring/cancel':'customer','/changes/schedule':'customer','/changes/cancel':'customer','/trials/start':'customer','/credentials/reveal':'customer',
  '/email/disable':'reversible','/email/test':'reversible','/support/remove':'reversible','/broadcasts/cancel':'reversible','/developers/token/revoke':'reversible','/developers/webhook/remove':'reversible','/developers/webhook/test':'reversible','/notifications/disable':'reversible','/notifications/test':'reversible','/promotions/disable':'reversible','/plans/archive':'reversible','/domains/verify':'reversible','/streams/action':'reversible','/operations/retry':'reversible','/servers/refresh':'reversible','/storefront/registration':'reversible','/plans':'reversible',
  '/settings/currency':'cosmetic','/storefront/terms':'cosmetic','/storefront/branding':'cosmetic','/storefront/tax':'cosmetic','/templates/save':'cosmetic','/templates/delete':'cosmetic','/libraries':'cosmetic','/libraries/map':'cosmetic',
+ '/servers':'bookkeeping', // a location label only: no address or credentials (connecting one is /servers/connect)
  '/expenses/add':'bookkeeping','/platform/alerts/ack':'bookkeeping','/reconciliation/ack':'bookkeeping','/customers':'bookkeeping',
  '/import/preview':'read-only','/broadcasts/preview':'read-only','/payments/refund-check':'read-only','/operations/migrate':'read-only'};
 // "/invite" asks only when it gives someone a staff login (a customer invitation does not).

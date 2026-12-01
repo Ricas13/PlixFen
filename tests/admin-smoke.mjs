@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 const base='http://127.0.0.1:3000';
 const request=(path,opts={})=>fetch(base+path,{redirect:'manual',...opts});
-const post=(path,fields,cookie)=>request(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base,...(cookie?{Cookie:cookie}:{})},body:new URLSearchParams(fields)});
+const post=(path,fields,cookie)=>request(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base,...(cookie?{Cookie:cookie}:{})},body:new URLSearchParams({confirm_password:'test-password-very-long',...fields})});
 assert.equal((await request('/')).status,303);
 assert.equal((await request('/health')).status,200);
 const login=await post('/login',{email:'admin@example.test',password:'test-password-very-long'});
