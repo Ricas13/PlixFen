@@ -108,6 +108,15 @@ Rollback: migrations are not reversible. To roll back after a migration ran, sto
 - Suspected webhook loss: open Reconciliation, run through findings; missing PayPal events are recovered by contract reconciliation.
 - Suspected credential leak: rotate per section 7, review the audit log (`audit_events`) for the affected tenant.
 
+### A server move that has stopped
+
+While a move is open the customer's access is not updated and they cannot extend. Open **Operations → Cancel a server move**:
+
+- "Stopped before anything was changed" or "new account ready": cancel it. Nothing else to do.
+- "The new account may exist": PlixFen asked the new server to create an account and got no answer. Look on that server for a user whose name starts with `plixfen_` and matches this customer, remove it if it is there, tick the box, then cancel. The tick is recorded in the audit log.
+
+The customer stays on their current server in every case.
+
 ## Activity log and live streams
 - `ACTIVITY_RETENTION_DAYS` (7–730, default 90) controls how long portal activity (including client addresses) is kept; rows are pruned opportunistically per workspace. Treat addresses as personal data in your privacy notice.
 - Live stream control uses each media server's stored API key; it must be permitted to read and control sessions. Failures are shown as a generic message and recorded in the audit log as `stream.action_failed`.

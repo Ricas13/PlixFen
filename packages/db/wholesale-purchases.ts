@@ -1,3 +1,4 @@
+import {noteException} from './payment-exception-log.ts';
 import {isSupportedCurrency} from '../domain/currency.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
@@ -32,16 +33,23 @@ export async function prepareFundingPurchase(a:Actor,offer:string,recurring=fals
 export async function launchFundingPurchase(a:Actor,id:string,config:{key:string;publicOrigin:string},fetcher:typeof fetch=fetch){
  if(!enabled())throw Error('forbidden');
  const r=await pool.query("UPDATE reseller_funding_purchases p SET launch_started_at=coalesce(p.launch_started_at,now()) FROM merchant_accounts m,memberships u WHERE (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.merchant_seller_id,p.merchant_id) AND (u.organisation_id,u.seller_id)=(p.organisation_id,p.seller_id) AND p.organisation_id=$1 AND p.seller_id=$2 AND u.user_id=$3 AND u.role='reseller' AND p.id=$4 AND p.state='pending' AND p.expires_at>now() AND m.provider='stripe' AND m.test_mode AND m.status='verified' RETURNING p.*,m.external_account_id",[a.organisationId,a.sellerId,a.userId,id]);if(!r.rowCount)throw Error('checkout_not_found');const q=r.rows[0];
- const session=await createStripeTestCheckout({...config,account:q.external_account_id,checkoutId:id,name:q.kind==='credits'?'Wholesale credit purchase':'Wholesale membership renewal',amountMinor:Number(q.price_minor),currency:q.currency,billing:q.billing_mode,durationDays:Number(q.amount)},fetcher);
+ const session=await createStripeTestCheckout({...config,account:q.external_account_id,checkoutId:id,name:q.kind==='credits'?'Wholesale credit purchase':'Wholesale membership renewal',amountMinor:Number(q.price_minor),currency:q.currency,billing:q.billing_mode,durationDays:Number(q.amount),expiresAt:new Date(new Date(q.launch_started_at).getTime()+3600000)},fetcher);
  const saved=await pool.query("UPDATE reseller_funding_purchases SET external_session_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND state='pending' AND (external_session_id IS NULL OR external_session_id=$4)",[a.organisationId,a.sellerId,id,session.id]);if(!saved.rowCount)throw Error('checkout_state_conflict');return session;
 }
 // Internal boundary: invoked only after signature validation.
 export async function settleFundingPurchase(e:StripeEvidence){
  const c=await pool.connect();try{await c.query('BEGIN');
  const r=await c.query("SELECT p.*,m.external_account_id FROM reseller_funding_purchases p JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.merchant_seller_id,p.merchant_id) WHERE p.id=$1 AND m.provider='stripe' AND m.test_mode FOR UPDATE OF p",[e.checkoutId]);if(!r.rowCount){await c.query('COMMIT');return null;}const p=r.rows[0],args=[p.organisation_id,p.seller_id];
- if(p.billing_mode!=='one_time'||p.external_account_id!==e.account||p.external_session_id!==e.sessionId||Number(p.price_minor)!==e.amountMinor||p.currency!==e.currency)throw Error('settlement_mismatch');
- if(p.state==='settled'){if(p.external_payment_id!==e.paymentId)throw Error('settlement_conflict');await c.query('COMMIT');return {status:'funding_duplicate'} as const;}if(p.state!=='pending')throw Error('settlement_requires_review');
- const a=await c.query('SELECT mode FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE',args);if(a.rows[0]?.mode!==p.kind)throw Error('funding_conflict');
+ if(p.billing_mode!=='one_time'||p.external_account_id!==e.account||p.external_session_id!==e.sessionId)throw Error('settlement_mismatch');
+ if(p.state==='settled'&&p.external_payment_id===e.paymentId){await c.query('COMMIT');return {status:'funding_duplicate'} as const;}
+ // Accept first, repair later, as for customers: real money is never bounced back into the processor's retries. Anything that cannot simply be credited is listed for the administrator who received it.
+ const repair=async(kind:string,code:string,detail:string)=>{
+  await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,$5) ON CONFLICT DO NOTHING",[p.organisation_id,p.merchant_seller_id,e.account,e.eventId,e.kind]);
+  await noteException(c,[p.organisation_id,p.merchant_seller_id],p.merchant_id,'stripe',{paymentId:e.paymentId,kind,code,amount:e.amountMinor,expected:Number(p.price_minor),currency:e.currency,detail});
+  await c.query('COMMIT');return {status:'needs_repair',reason:kind} as const;};
+ if(p.state==='settled')return await repair('extra_payment','wholesale_extra_payment','A reseller paid the same wholesale purchase twice. It was credited once. Usually refund this one in Stripe.');
+ if(Number(p.price_minor)!==e.amountMinor||p.currency!==e.currency)return await repair('amount_differs','wholesale_amount_differs','A reseller\'s wholesale payment does not match the offer they bought. Nothing was credited; adjust their credit or membership by hand, or refund it.');
+ const a=await c.query('SELECT mode FROM reseller_agreements WHERE organisation_id=$1 AND seller_id=$2 FOR UPDATE',args);if(a.rows[0]?.mode!==p.kind)return await repair('needs_review','wholesale_mode_changed','A reseller paid for '+(p.kind==='credits'?'credits':'membership days')+' but has since moved to the other arrangement. Nothing was credited; adjust it by hand, or refund it.');
  const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,$5) ON CONFLICT DO NOTHING RETURNING event_id",[p.organisation_id,p.merchant_seller_id,e.account,e.eventId,e.kind]);if(!event.rowCount)throw Error('settlement_conflict');
  if(p.kind==='credits'){const wallet=await c.query('UPDATE credit_wallets SET balance_units=balance_units+$3 WHERE organisation_id=$1 AND seller_id=$2 RETURNING balance_units',[...args,p.amount]);if(!wallet.rowCount)throw Error('funding_conflict');await c.query("INSERT INTO credit_entries(organisation_id,seller_id,operation_key,delta_units,reason) VALUES($1,$2,$3,$4,'wholesale_purchase')",[...args,'wholesale:'+p.id,p.amount]);}
  else await c.query("UPDATE reseller_agreements SET paid_through=greatest(coalesce(paid_through,now()),now())+($3::integer*interval '1 day') WHERE organisation_id=$1 AND seller_id=$2",[...args,p.amount]);

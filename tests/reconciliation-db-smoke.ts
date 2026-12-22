@@ -7,7 +7,7 @@ const org=randomUUID(),seller=randomUUID(),admin=randomUUID(),other=randomUUID()
 const q=(s:string,a:unknown[]=[])=>pool.query(s,a);
 let listing:any[]=[];let calls=0;
 const mock:typeof fetch=async(input,init)=>{calls++;const u=new URL(String(input));assert.equal(u.origin+u.pathname,'https://api.stripe.com/v1/payment_intents');const h=new Headers(init?.headers);assert.equal(h.get('Stripe-Account'),account);assert.match(h.get('Authorization')!,/^Bearer sk_test_/);return Response.json({data:listing,has_more:false});};
-const pi=(id:string,amount:number,refunded=0,status='succeeded')=>({id,status,amount_received:amount,currency:'gbp',latest_charge:{amount_refunded:refunded}});
+const pi=(id:string,amount:number,refunded=0,status='succeeded')=>({metadata:{plixfen_checkout:'x'},id,status,amount_received:amount,currency:'gbp',latest_charge:{amount_refunded:refunded}});
 async function internal(id:string,amount:number,refunded=0){
  const sub=randomUUID(),co=randomUUID(),pay=randomUUID(),cust=randomUUID(),email=randomUUID()+'@example.test';
  await q('INSERT INTO customer_accounts(organisation_id,seller_id,id,email,display_name) VALUES($1,$2,$3,$4,$5)',[org,seller,cust,email,'C']);

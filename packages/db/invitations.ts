@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
+import {hit,release} from './rate-limit.ts';
 import {token,digest,validPassword,hashPassword,verifyPassword} from '../domain/passwords.ts';
 type Actor={organisationId:string;sellerId:string;userId:string};
 export async function issueInvite(actor:Actor,role:string,target:string,emailInput:string){
@@ -22,6 +23,10 @@ export async function issueInvite(actor:Actor,role:string,target:string,emailInp
 }
 export async function redeemInvite(raw:string,password:string){
  if(!/^[a-f0-9]{64}$/.test(raw)||!validPassword(password))throw new Error('invalid_invite');
+ // Redeeming for someone who already has an account checks their password, and the seller holds (and can re-issue) the link. So attempts are counted per invited person, before the
+ // password is looked at: neither a burst nor a fresh invitation gives extra guesses.
+ const invited=(await pool.query('SELECT email FROM account_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now()',[digest(raw)])).rows[0]?.email;if(!invited)throw new Error('invalid_invite');
+ const attempts='invite:'+digest(invited);if(await hit(attempts,3600)>5)throw new Error('too_many_attempts');
  const c=await pool.connect();try{await c.query('BEGIN');
  const r=await c.query('SELECT * FROM account_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() FOR UPDATE',[digest(raw)]);if(!r.rowCount)throw new Error('invalid_invite');
  const i=r.rows[0],uid=randomUUID();const h=await hashPassword(password);
@@ -38,4 +43,5 @@ export async function redeemInvite(raw:string,password:string){
  await c.query('UPDATE account_invitations SET used_at=now() WHERE token_hash=$1',[digest(raw)]);
  await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'invitation.redeemed',$4)",[i.organisation_id,randomUUID(),userId,JSON.stringify({role:i.role})]);
  await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ await release(attempts);
 }

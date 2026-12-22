@@ -2,16 +2,17 @@ import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {decryptCredential} from '../domain/media-discovery.ts';
 import {paypalToken,type PayPalCredentials} from '../domain/paypal.ts';
+import {createdByPlixFen} from '../domain/stripe-checkout.ts';
 import {compareRecords,type Internal,type Processor} from '../domain/reconciliation.ts';
 type Merchant={organisation_id:string;seller_id:string;id:string;provider:string;external_account_id:string};
 async function stripeRecords(key:string,account:string,since:Date,fetcher:typeof fetch){
  if(!/^(sk|rk)_test_/.test(key)||!/^acct_[a-zA-Z0-9]+$/.test(account))throw Error('invalid_reconciliation_config');
  const out:Processor[]=[];let after='';
  for(let page=0;page<50;page++){
-  const url='https://api.stripe.com/v1/payment_intents?limit=100&created[gte]='+Math.floor(since.getTime()/1000)+'&expand[]=data.latest_charge'+(after?'&starting_after='+after:'');
+  const url='https://api.stripe.com/v1/payment_intents?limit=100&created[gte]='+Math.floor(since.getTime()/1000)+'&expand[]=data.latest_charge&expand[]=data.invoice'+(after?'&starting_after='+after:'');
   const r=await fetcher(url,{redirect:'error',headers:{Authorization:'Bearer '+key,'Stripe-Account':account,'Stripe-Version':'2024-10-28.acacia'},signal:AbortSignal.timeout(20000)});
   if(!r.ok)throw Error('reconciliation_provider_error');const d=await r.json();if(!Array.isArray(d.data))throw Error('reconciliation_provider_error');
-  for(const pi of d.data){if(!/^pi_[A-Za-z0-9_]+$/.test(pi.id))throw Error('reconciliation_provider_error');out.push({externalId:pi.id,amountMinor:Number(pi.amount_received??0),currency:String(pi.currency).toUpperCase(),refundedMinor:Number(pi.latest_charge?.amount_refunded??0),succeeded:pi.status==='succeeded'});after=pi.id;}
+  for(const pi of d.data){if(!/^pi_[A-Za-z0-9_]+$/.test(pi.id))throw Error('reconciliation_provider_error');out.push({externalId:pi.id,amountMinor:Number(pi.amount_received??0),currency:String(pi.currency).toUpperCase(),refundedMinor:Number(pi.latest_charge?.amount_refunded??0),succeeded:pi.status==='succeeded',ours:createdByPlixFen(pi)||createdByPlixFen(pi.invoice?.subscription_details)});after=pi.id;}
   if(!d.has_more)return {records:out,complete:true};
  }
  return {records:out,complete:false};
@@ -35,7 +36,12 @@ export async function reconcileMerchant(m:Merchant,since:Date,deps:{stripeKey?:s
   const internalRows=await pool.query('SELECT p.external_payment_id,p.amount_minor,p.currency,coalesce(r.refunded_minor,0) AS refunded FROM payment_transactions p LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(p.organisation_id,p.seller_id,p.id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.merchant_id=$3 AND p.settled_at>=$4',[...scope,m.id,since]);
   const internal:Internal[]=internalRows.rows.map(x=>({externalId:x.external_payment_id,amountMinor:Number(x.amount_minor),currency:x.currency,refundedMinor:Number(x.refunded)}));
   let proc:{records:Processor[];complete:boolean};
-  if(m.provider==='stripe')proc=await stripeRecords(deps.stripeKey??'',m.external_account_id,since,fetcher);
+  if(m.provider==='stripe'){
+   // A payment can be started well before it settles (Stripe retries a missed webhook for three days), so look further back than we compare, and recognise by id
+   // everything we already know about: older payments, wholesale sales, and payments already listed under "Payments to check".
+   proc=await stripeRecords(deps.stripeKey??'',m.external_account_id,new Date(since.getTime()-3*86400000),fetcher);
+   const known=new Set((await pool.query(`SELECT external_payment_id AS id FROM payment_transactions WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_payment_id=ANY($4) UNION ALL SELECT external_payment_id FROM reseller_funding_purchases WHERE organisation_id=$1 AND merchant_seller_id=$2 AND external_payment_id=ANY($4) UNION ALL SELECT r.external_payment_id FROM reseller_membership_receipts r JOIN reseller_funding_purchases f ON (f.organisation_id,f.seller_id,f.id)=(r.organisation_id,r.seller_id,r.checkout_id) WHERE f.organisation_id=$1 AND f.merchant_seller_id=$2 AND r.external_payment_id=ANY($4) UNION ALL SELECT external_payment_id FROM payment_exceptions WHERE organisation_id=$1 AND seller_id=$2 AND provider='stripe' AND external_payment_id=ANY($4)`,[...scope,m.id,proc.records.map(x=>x.externalId)])).rows.map(x=>x.id as string));
+   const compared=new Set(internal.map(x=>x.externalId));proc.records=proc.records.filter(x=>compared.has(x.externalId)||!known.has(x.externalId));}
   else if(m.provider==='paypal'){const row=(await pool.query('SELECT * FROM paypal_sandbox_credentials WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3',[...scope,m.id])).rows[0];if(!row)throw Error('invalid_reconciliation_config');
    proc=await paypalRecords(JSON.parse(decryptCredential(row.credential_box,process.env.AUTH_ENCRYPTION_KEY??'','paypal:'+m.organisation_id+':'+m.seller_id+':'+m.id)),internal,fetcher);}
   else throw Error('invalid_reconciliation_config');

@@ -42,11 +42,11 @@ try{
  await assert.rejects(setDisputeSettings({...A.actor,userId:A.cuser},true),/forbidden/);
  // ---- safety: wrong amount, unknown payment, other tenant's merchant, live events
  await assert.rejects(send('charge.dispute.created','evt_x1',pi,'needs_response',{amount:99999}),/settlement_mismatch/);
- await assert.rejects(send('charge.dispute.created','evt_x2','pi_doesnotexist','needs_response'),/dispute_payment_not_found/);
- await assert.rejects(settleStripeTestWebhook(...Object.values(signed({id:'evt_x3',type:'charge.dispute.created',account:'acct_unknown1234',livemode:false,data:{object:{id:'dp_x',amount:600,currency:'gbp',payment_intent:pi,status:'needs_response',livemode:false}}})) as [Buffer,string],secret,now0),/merchant_not_configured/);
+ assert.equal((await send('charge.dispute.created','evt_x2','pi_doesnotexist','needs_response') as any).status,'ignored','a dispute about a sale made outside PlixFen is acknowledged, not retried for ever');
+ assert.equal((await settleStripeTestWebhook(...Object.values(signed({id:'evt_x3',type:'charge.dispute.created',account:'acct_unknown1234',livemode:false,data:{object:{id:'dp_x',amount:600,currency:'gbp',payment_intent:pi,status:'needs_response',livemode:false}}})) as [Buffer,string],secret,now0) as any).status,'ignored','an account that is no longer connected');
  assert.equal((await listDisputes(B.actor)).length,0,'another tenant sees none');
  // ---- PayPal: same engine
  const ppAccount='PPM'+R().replaceAll('-','').slice(0,10);await q("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'paypal',$4,true,'verified')",[B.org,B.seller,R(),ppAccount]);
- await assert.rejects(recordPayPalDispute(ppAccount,{id:'WH-1',event_type:'CUSTOMER.DISPUTE.CREATED',resource:{dispute_id:'PP-D-1',status:'OPEN',dispute_amount:{currency_code:'GBP',value:'6.00'},disputed_transactions:[{seller_transaction_id:'CAPTURE123456'}]}}),/dispute_payment_not_found/);
+ assert.equal((await recordPayPalDispute(ppAccount,{id:'WH-1',event_type:'CUSTOMER.DISPUTE.CREATED',resource:{dispute_id:'PP-D-1',status:'OPEN',dispute_amount:{currency_code:'GBP',value:'6.00'},disputed_transactions:[{seller_transaction_id:'CAPTURE123456'}]}}) as any).status,'ignored');
  console.log('Chargebacks: open, review, won, lost, duplicates, settings, safety and isolation verified');
 }finally{await A.cleanup();await B.cleanup();await pool.end();}

@@ -12,10 +12,11 @@ async function setHold(c:PoolClient,org:string,seller:string,sub:string,key:stri
 // Applies a verified dispute event: records it, pauses access while it is open (unless the seller chose not to), restores access if won, and ends access if lost.
 export async function applyDispute(e:DisputeEvidence){
  const c=await pool.connect();try{await c.query('BEGIN');
-  const m=await c.query("SELECT organisation_id,seller_id FROM merchant_accounts WHERE provider=$1 AND external_account_id=$2 AND test_mode",[e.provider,e.account]);if(m.rowCount!==1)throw Error('merchant_not_configured');
+  const m=await c.query("SELECT organisation_id,seller_id FROM merchant_accounts WHERE provider=$1 AND external_account_id=$2 AND test_mode",[e.provider,e.account]);if(m.rowCount!==1){await c.query('COMMIT');return {status:'ignored'} as const;}
   const scope=[m.rows[0].organisation_id,m.rows[0].seller_id];
   const p=await c.query("SELECT p.id,p.amount_minor,p.currency,q.subscription_id FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN merchant_accounts mm ON (mm.organisation_id,mm.seller_id,mm.id)=(p.organisation_id,p.seller_id,p.merchant_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND mm.provider=$3 AND p.external_payment_id=$4",[...scope,e.provider,e.paymentId]);
-  if(!p.rowCount)throw Error('dispute_payment_not_found');const payment=p.rows[0];if(e.currency!==payment.currency||e.amountMinor>Number(payment.amount_minor))throw Error('settlement_mismatch');
+  if(!p.rowCount){await c.query('COMMIT');return {status:'ignored'} as const;} // a sale made outside PlixFen on the same processor account
+  const payment=p.rows[0];if(e.currency!==payment.currency||e.amountMinor>Number(payment.amount_minor))throw Error('settlement_mismatch');
   const ev=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,$4,$5,'dispute') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,e.account,e.provider,e.eventId]);
   if(!ev.rowCount){await c.query('COMMIT');return {status:'dispute_duplicate'} as const;}
   const sub=payment.subscription_id as string|null;

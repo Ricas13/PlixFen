@@ -48,10 +48,7 @@ try{
  // Returning from PayPal without an active subscription grants nothing.
  await confirmPayPalSubscription(u,checkout.id,mock);assert.equal(await count('SELECT count(*) FROM commercial_subscriptions WHERE organisation_id=$1',[org]),0);
  await assert.rejects(confirmPayPalSubscription({...u,userId:other},checkout.id,mock),/checkout_not_found/);
- // Active subscription with a wrong-amount payment must not settle.
- const t0=new Date(Date.now()-60000);sub.status='ACTIVE';txs=[tx('SALE-BAD-'+run,'5.99',t0)];
- await assert.rejects(confirmPayPalSubscription(u,checkout.id,mock),/settlement_mismatch/);assert.equal(await count('SELECT count(*) FROM commercial_subscriptions WHERE organisation_id=$1',[org]),0);
- txs=[tx('SALE-USD-'+run,'6.00',t0,'USD')];await assert.rejects(confirmPayPalSubscription(u,checkout.id,mock),/settlement_mismatch/);
+ const t0=new Date(Date.now()-60000);sub.status='ACTIVE';
  // Valid first payment settles exactly once even when synced repeatedly or concurrently.
  txs=[tx('SALE1-'+run,'6.00',t0)];
  await Promise.all([confirmPayPalSubscription(u,checkout.id,mock),confirmPayPalSubscription(u,checkout.id,mock),confirmPayPalSubscription(u,checkout.id,mock)].map(p=>p.catch(()=>null)));await confirmPayPalSubscription(u,checkout.id,mock);
@@ -81,12 +78,19 @@ try{
  // Cancellation is confirmed by readback and preserves already-paid access.
  await cancelPayPalRecurring(u,contractId,mock);assert.equal(cancelCalls,1);
  const ended=(await q('SELECT c.status,s.cancel_at_period_end,s.state FROM recurring_contracts c JOIN commercial_subscriptions s ON s.id=c.subscription_id WHERE c.id=$1',[contractId])).rows[0];assert.deepEqual([ended.status,ended.cancel_at_period_end,ended.state],['ended',true,'paid']);
- // Payments after cancellation or for a different amount can never re-open the contract.
- txs.push(tx('SALE4-'+run,'6.00',new Date()));await assert.rejects(confirmPayPalSubscription(u,checkout.id,mock).catch(e=>{throw e;}),/checkout_not_found|recurring_requires_review/);
+ // Money PayPal collected is always recorded: a payment that lands after cancellation, or for another amount, extends access and is listed for a person; the contract stays ended.
+ const {syncPayPalContract}=await import('../packages/db/paypal-recurring.ts');const endBefore=new Date((await q('SELECT period_end FROM commercial_subscriptions WHERE id=$1',[subRow[0].id])).rows[0].period_end).getTime();
+ txs.push(tx('SALE4-'+run,'5.99',new Date()));await syncPayPalContract(contractId,[org,seller],mock);await syncPayPalContract(contractId,[org,seller],mock);
+ assert.equal((await q('SELECT status FROM recurring_contracts WHERE id=$1',[contractId])).rows[0].status,'ended');assert.equal(new Date((await q('SELECT period_end FROM commercial_subscriptions WHERE id=$1',[subRow[0].id])).rows[0].period_end).getTime(),endBefore+30*86400000,'counted once');
+ assert.equal((await q('SELECT amount_minor::int a FROM payment_transactions WHERE external_payment_id=$1',['SALE4-'+run])).rows[0].a,599,'what was received is what is recorded');
+ assert.deepEqual((await q('SELECT code FROM payment_exceptions WHERE external_payment_id=$1 ORDER BY code',['SALE4-'+run])).rows.map(r=>r.code),['amount_differs','contract_already_ended']);
  // Abandoned approval: checkout expiry releases the contract.
  const checkout2=await prepareTestCheckout(u,version,server,'paypal');await openPayPalAny(u,checkout2.id,mock);const c2=(await q('SELECT id FROM recurring_contracts WHERE checkout_id=$1',[checkout2.id])).rows[0].id;
  await q("UPDATE checkout_intents SET expires_at=now()-interval '1 minute' WHERE id=$1",[checkout2.id]);sub.status='APPROVAL_PENDING';txs=[];
- const {syncPayPalContract}=await import('../packages/db/paypal-recurring.ts');await syncPayPalContract(c2,[org,seller],mock);
+ await syncPayPalContract(c2,[org,seller],mock);
  assert.equal((await q('SELECT status FROM recurring_contracts WHERE id=$1',[c2])).rows[0].status,'ended');assert.equal((await q('SELECT state FROM checkout_intents WHERE id=$1',[checkout2.id])).rows[0].state,'expired');
+ // The customer approves after our checkout expired: PayPal is now billing them, so the subscription is live again (and can be cancelled) rather than charging unseen.
+ sub.status='ACTIVE';txs=[tx('SALE5-'+run,'6.00',new Date())];await syncPayPalContract(c2,[org,seller],mock);
+ const revived=(await q('SELECT status,cancel_at_end,subscription_id FROM recurring_contracts WHERE id=$1',[c2])).rows[0];assert.equal(revived.status,'active');assert.equal(revived.cancel_at_end,false);assert.ok(revived.subscription_id);
  console.log('PayPal recurring subscription lifecycle, reconciliation and failure recovery verified (mock; live PayPal unverified)');
 }finally{await pool.end();}

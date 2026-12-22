@@ -67,18 +67,20 @@ export async function processSandboxMigration(fetcher:typeof fetch=fetch){
  await c.query("UPDATE sandbox_assignments SET server_id=$4,external_user_id=$5,password_box=$6,state='staged',observed_policy=NULL,updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",[...scope(m),m.destination_id,current.destination_external_id,current.password_box]);
  await c.query("UPDATE desired_access SET delivery_state='pending',updated_at=now()-interval '2 minutes' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope(m));
  await c.query("UPDATE migration_executions SET state='completed',password_box=NULL,updated_at=now() WHERE id=$1",[m.id]);await summary(c,m);await c.query("INSERT INTO audit_events(organisation_id,id,action,metadata) VALUES($1,$2,'migration.cutover',$3)",[m.organisation_id,randomUUID(),JSON.stringify({batchId:m.batch_id,subscriptionId:m.subscription_id,source:m.source_id,destination:m.destination_id})]);await c.query('COMMIT');return 'completed';
- }catch{await c.query('ROLLBACK').catch(()=>{});await c.query("UPDATE migration_executions SET state='needs_review',error_code='execution_requires_review',updated_at=now() WHERE id=$1 AND state NOT IN ('completed','rolled_back','recovered')",[m.id]);await summary(c,m);return 'needs_review';}
+ }catch{await c.query('ROLLBACK').catch(()=>{});await c.query("UPDATE migration_executions SET state='needs_review',error_code=CASE WHEN state='queued' THEN 'not_started' WHEN destination_external_id IS NULL THEN 'creation_unconfirmed' ELSE 'execution_requires_review' END,updated_at=now() WHERE id=$1 AND state NOT IN ('completed','rolled_back','recovered')",[m.id]);await summary(c,m);return 'needs_review';}
  finally{if(locked)await c.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[lock]).catch(()=>{});c.release();}
 }
-export async function rollbackSandboxMigration(a:Actor,id:string,fetcher:typeof fetch=fetch){
+// Until a move is closed the customer's delivery is paused and they cannot extend, so every stopped move needs a way out. `checked` is the administrator saying
+// they looked at the destination server: needed only when we asked it to create an account and never heard back.
+export async function rollbackSandboxMigration(a:Actor,id:string,fetcher:typeof fetch=fetch,checked=false){
  const c=await pool.connect();let lock:string|undefined;try{await c.query('BEGIN');await requireAdmin(c,a);
  const m=(await c.query("SELECT * FROM migration_executions WHERE organisation_id=$1 AND batch_seller_id=$2 AND id=$3 AND state IN ('queued','staged','needs_review')",[a.organisationId,a.sellerId,id])).rows[0];if(!m)throw Error('invalid_migration');
  lock='sandbox-delivery:'+scope(m).join(':');if(!(await c.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS ok',[lock])).rows[0].ok){lock=undefined;throw Error('migration_busy');}
- const current=(await c.query('SELECT * FROM migration_executions WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!['queued','staged','needs_review'].includes(current.state)||current.state!=='queued'&&!current.destination_external_id)throw Error('migration_requires_review');
+ const current=(await c.query('SELECT * FROM migration_executions WHERE id=$1 FOR UPDATE',[id])).rows[0];if(!['queued','staged','needs_review'].includes(current.state)||current.state!=='queued'&&current.error_code!=='not_started'&&!checked&&!current.destination_external_id)throw Error('migration_requires_review');
  const s=(await c.query('SELECT server_id FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',scope(m))).rows[0];if(s?.server_id!==m.source_id)throw Error('migration_contract_changed');
  if(current.destination_external_id){const dst=(await c.query('SELECT * FROM media_servers WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[m.organisation_id,m.destination_id])).rows[0];await verifyDisabled(cfg(m,dst),current.destination_external_id,fetcher);}
  await c.query("UPDATE migration_executions SET state='rolled_back',password_box=NULL,updated_at=now() WHERE id=$1",[id]);await c.query("UPDATE desired_access SET delivery_state='pending',updated_at=now()-interval '2 minutes' WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",scope(m));await summary(c,m);
- await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'migration.rollback',$4)",[a.organisationId,randomUUID(),a.userId,JSON.stringify({executionId:id})]);await c.query('COMMIT');
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'migration.rollback',$4)",[a.organisationId,randomUUID(),a.userId,JSON.stringify({executionId:id,...(checked&&!current.destination_external_id?{checkedByHand:true}:{})})]);await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e;}finally{if(lock)await c.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[lock]).catch(()=>{});c.release();}
 }
 

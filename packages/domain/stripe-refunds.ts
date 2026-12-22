@@ -9,3 +9,11 @@ export async function verifyStripeTestRefund(input:{key:string;account:string;pa
  const response=await fetcher('https://api.stripe.com/v1/refunds/'+input.refundId,{redirect:'error',headers:{Authorization:'Bearer '+input.key,'Stripe-Account':input.account,'Stripe-Version':'2024-10-28.acacia'},signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw Error('refund_requires_review');const r=await response.json();if(r.id!==input.refundId||r.payment_intent!==input.paymentId||r.amount!==input.amount||r.metadata?.plixfen_refund!==input.requestId||r.status!=='succeeded')throw Error('refund_requires_review');
 }
+
+// Finds the refund this request created when the reply to it was lost. Stripe keeps our request id on the refund, so an unrelated refund can never be mistaken for it.
+export async function findStripeTestRefund(input:{key:string;account:string;paymentId:string;requestId:string},fetcher:typeof fetch=fetch):Promise<string|null>{
+ if(!/^(sk|rk)_test_/.test(input.key)||!/^acct_[a-zA-Z0-9]+$/.test(input.account)||!/^pi_[a-zA-Z0-9_]+$/.test(input.paymentId))throw Error('invalid_refund_request');
+ const response=await fetcher('https://api.stripe.com/v1/refunds?payment_intent='+input.paymentId+'&limit=100',{redirect:'error',headers:{Authorization:'Bearer '+input.key,'Stripe-Account':input.account,'Stripe-Version':'2024-10-28.acacia'},signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error('refund_requires_review');const r=await response.json();if(!Array.isArray(r.data)||r.has_more!==false)throw Error('refund_requires_review');
+ const mine=r.data.find((x:any)=>x?.metadata?.plixfen_refund===input.requestId);if(!mine)return null;if(!/^re_[A-Za-z0-9_]+$/.test(mine.id??''))throw Error('refund_requires_review');return String(mine.id);
+}

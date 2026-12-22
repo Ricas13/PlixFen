@@ -19,8 +19,9 @@ export async function createToken(a:Actor,name:string){
 export async function revokeToken(a:Actor,id:string){await manager(a);const r=await pool.query('UPDATE api_tokens SET revoked_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND revoked_at IS NULL RETURNING 1',[a.organisationId,a.sellerId,id]);if(r.rowCount)await audit(a.organisationId,a.userId,'api_token.revoked',{tokenId:id});}
 export async function listTokens(a:Actor){await manager(a);return (await pool.query('SELECT id,name,prefix,created_at,last_used_at,revoked_at FROM api_tokens WHERE organisation_id=$1 AND seller_id=$2 ORDER BY created_at DESC LIMIT 50',[a.organisationId,a.sellerId])).rows;}
 export type ApiScope={organisationId:string;sellerId:string;tokenId:string};
+// A token acts for the person who made it: when they are no longer staff here, it stops working.
 export async function authenticateToken(raw:string):Promise<ApiScope|null>{
- const r=(await withSystem(()=>pool.query('SELECT organisation_id,seller_id,id,last_used_at FROM api_tokens WHERE token_hash=$1 AND revoked_at IS NULL',[hashToken(raw)]))).rows[0];if(!r)return null;
+ const r=(await withSystem(()=>pool.query('SELECT t.organisation_id,t.seller_id,t.id,t.last_used_at FROM api_tokens t JOIN memberships m ON (m.organisation_id,m.seller_id,m.user_id)=(t.organisation_id,t.seller_id,t.created_by) WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND m.role IN (\'admin\',\'reseller\')',[hashToken(raw)]))).rows[0];if(!r)return null;
  if((await hit('api:'+r.id,60))>120)throw Error('rate_limited');
  if(!r.last_used_at||Date.now()-new Date(r.last_used_at).getTime()>60000)await withSystem(()=>pool.query('UPDATE api_tokens SET last_used_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[r.organisation_id,r.seller_id,r.id]));
  return {organisationId:r.organisation_id,sellerId:r.seller_id,tokenId:r.id};
@@ -73,16 +74,20 @@ export async function scanWebhookEvents(opts:{pageSize?:number;lookbackMs?:numbe
    if(rows.length<pageSize)break;}}
 }
 const realLookup:Lookup=async h=>(await dnsLookup(h,{all:true})) as {address:string;family:number}[];
-export type Post=(url:string,body:string,headers:Record<string,string>,deps:{lookup:Lookup;allowPrivate:boolean})=>Promise<number>;
-// The address is checked and then connected to by that same address (no second lookup), no redirects are followed, and it gives up after 5 seconds.
+type PostDeps={lookup:Lookup;allowPrivate:boolean;ca?:string|Buffer;deadlineMs?:number};
+export type Post=(url:string,body:string,headers:Record<string,string>,deps:PostDeps)=>Promise<number>;
+// The address is checked and then connected to by that same address (no second lookup), and no redirects are followed. The whole exchange has one deadline, and only the status line is
+// waited for: an idle timeout alone would let a receiver that trickles a byte at a time hold the worker (and so every other seller) for as long as it liked.
 export const safePost:Post=async(url,body,headers,deps)=>{
  const u=new URL(url);const ip=await resolvePublic(u.hostname,deps.lookup,deps.allowPrivate);
- return new Promise<number>((resolve,reject)=>{const req=request({host:ip,port:u.port||443,path:u.pathname+u.search,method:'POST',servername:u.hostname,timeout:5000,headers:{...headers,Host:u.host,'Content-Length':String(Buffer.byteLength(body)),'Content-Type':'application/json','User-Agent':'PlixFen-Webhooks/1'}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode??0));res.on('error',reject);});req.on('timeout',()=>req.destroy(Error('timeout')));req.on('error',reject);req.end(body);});
+ return new Promise<number>((resolve,reject)=>{
+  const req=request({host:ip,port:u.port||443,path:u.pathname+u.search,method:'POST',servername:u.hostname,...(deps.ca?{ca:deps.ca}:{}),headers:{...headers,Host:u.host,'Content-Length':String(Buffer.byteLength(body)),'Content-Type':'application/json','User-Agent':'PlixFen-Webhooks/1'}},res=>{clearTimeout(timer);resolve(res.statusCode??0);res.destroy();});
+  const timer=setTimeout(()=>req.destroy(Error('timeout')),deps.deadlineMs??5000);req.on('error',e=>{clearTimeout(timer);reject(e);});req.end(body);});
 };
 export async function deliverWebhooks(deps:{post?:Post;lookup?:Lookup;batch?:number}={}){
  await pool.query("UPDATE webhook_deliveries SET state='queued',lease_until=NULL WHERE state='sending' AND lease_until<=now()");
  const rows=(await pool.query("WITH due AS(SELECT d.organisation_id,d.seller_id,d.id FROM webhook_deliveries d JOIN webhook_endpoints e ON (e.organisation_id,e.seller_id,e.id)=(d.organisation_id,d.seller_id,d.endpoint_id) WHERE d.state='queued' AND d.next_attempt_at<=now() AND (e.enabled OR d.event_type='webhook.test') ORDER BY d.next_attempt_at LIMIT $1 FOR UPDATE OF d SKIP LOCKED) UPDATE webhook_deliveries d SET state='sending',lease_until=now()+interval '1 minute',attempts=d.attempts+1 FROM due WHERE (d.organisation_id,d.seller_id,d.id)=(due.organisation_id,due.seller_id,due.id) RETURNING d.*",[deps.batch??20])).rows;
- for(const d of rows){let status:number|null=null,err:string|null=null;
+ await Promise.all(rows.map(async d=>{let status:number|null=null,err:string|null=null;
   try{const e=(await pool.query('SELECT url,secret_box FROM webhook_endpoints WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[d.organisation_id,d.seller_id,d.endpoint_id])).rows[0];if(!e)throw Error('gone');
    const secret=decryptCredential(e.secret_box,key(),ctx(d.organisation_id,d.seller_id,d.endpoint_id)),ts=String(Math.floor(Date.now()/1000));
    status=await (deps.post??safePost)(e.url,d.payload,{'X-PlixFen-Event':d.event_type,'X-PlixFen-Delivery':d.id,'X-PlixFen-Timestamp':ts,'X-PlixFen-Signature':signPayload(secret,ts,d.payload)},{lookup:deps.lookup??realLookup,allowPrivate:allowPrivate()});
@@ -90,7 +95,7 @@ export async function deliverWebhooks(deps:{post?:Post;lookup?:Lookup;batch?:num
   catch(x){err=x instanceof Error&&/^(host_not_public|invalid_host|host_must_be_a_name|host_not_found|timeout)$/.test(x.message)?x.message:'connection_failed';}
   if(!err){await pool.query("UPDATE webhook_deliveries SET state='sent',delivered_at=now(),last_status=$4,last_error=NULL,lease_until=NULL WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[d.organisation_id,d.seller_id,d.id,status]);await pool.query('UPDATE webhook_endpoints SET failures=0 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[d.organisation_id,d.seller_id,d.endpoint_id]);}
   else{const wait=retryDelayMinutes(d.attempts);await pool.query("UPDATE webhook_deliveries SET state=$4,last_status=$5,last_error=$6,lease_until=NULL,next_attempt_at=now()+make_interval(mins=>$7) WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[d.organisation_id,d.seller_id,d.id,wait===null?'abandoned':'queued',status,err,wait??0]);
-   await pool.query("UPDATE webhook_endpoints SET failures=failures+1,enabled=CASE WHEN failures+1>=$4 THEN false ELSE enabled END,disabled_reason=CASE WHEN failures+1>=$4 THEN 'Switched off after repeated failures' ELSE disabled_reason END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[d.organisation_id,d.seller_id,d.endpoint_id,MAX_FAILURES]);}}
+   await pool.query("UPDATE webhook_endpoints SET failures=failures+1,enabled=CASE WHEN failures+1>=$4 THEN false ELSE enabled END,disabled_reason=CASE WHEN failures+1>=$4 THEN 'Switched off after repeated failures' ELSE disabled_reason END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[d.organisation_id,d.seller_id,d.endpoint_id,MAX_FAILURES]);}}));
  return rows.length;
 }
 export {EVENTS};

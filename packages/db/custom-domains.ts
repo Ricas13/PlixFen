@@ -37,7 +37,8 @@ export async function verifyDomain(a:Actor,id:string,r:Resolver=systemResolver()
 export async function recheckDomains(r:Resolver=systemResolver()){
  if(!customDomainsConfigured())return 0;
  const rows=await withSystem(async()=>(await pool.query("SELECT * FROM custom_domains WHERE (state<>'pending' OR created_at>now()-interval '30 days') AND (checked_at IS NULL OR checked_at<now()-interval '10 minutes') ORDER BY checked_at NULLS FIRST LIMIT 100")).rows);
- for(const row of rows)try{await withSystem(()=>apply(row,r,null));}catch{/* retried next cycle */}
+ // Ten at a time: sellers' DNS servers can be slow, and a hundred slow ones in a row would stall the worker for everyone.
+ for(let i=0;i<rows.length;i+=10)await Promise.all(rows.slice(i,i+10).map(async row=>{try{await withSystem(()=>apply(row,r,null));}catch{/* retried next cycle */}}));
  return rows.length;
 }
 // Host lookup for routing (system scope; cached briefly so every request does not hit the database).

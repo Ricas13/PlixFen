@@ -1,14 +1,14 @@
 // Plain-language help balloons. Tips attach automatically to form labels, checkboxes and section headings by their visible text, so
 // every settings form explains itself without per-page work. Pure markup (CSS hover/focus/tap); no script needed.
 const esc=(x:string)=>x.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-const price='Type the price in pence or cents. 600 means 6.00.';
+const price='What customers pay, for example 6.00. Use 0 for a free plan.';
 const streams='How many devices can watch at the same time on one account.';
 const pw='At least 16 characters. A few random words joined together works well.';
 const code='The 6-digit code from your authenticator app. Lost your phone? Use a recovery code.';
 const L:Record<string,string>={
  'type a symbol or code':'Type your currency symbol (£, €, zł…) or its three-letter code (SEK). If a symbol is shared, we will ask you to choose.',
  'mail server':'The address of your outgoing mail (SMTP) server, for example smtp.example.com. Your email provider can tell you.','port':'587 with STARTTLS is the usual choice. All connections are encrypted.','username':'The login for your mail server, often your email address.','password (leave blank to keep)':'The mail server password. It is stored encrypted and never shown again. Leave blank to keep the current one.','from name':'The sender name customers see, like your business name.','from address':'The email address customers see mail coming from. It must be allowed by your mail server.','reply-to address (optional)':'Where replies go, if different from the From address.',
- 'plan name':'The name customers see, for example "Standard".','price in minor currency units':price,'price in minor units':price,'price in minor units (e.g. 600 = £6)':price,
+ 'plan name':'The name customers see, for example "Standard".','price':price,
  'duration (days)':'How long one purchase lasts. 30 is about a month.','exact duration in days':'How long one purchase lasts, in days.',
  'simultaneous streams':streams,'streams (leave blank to inherit)':streams+' Leave blank to use the plan setting.','maximum streams per customer':streams,'exact streams (fixed) / included streams (formula)':streams,
  'billing':'One-time is paid once. Recurring renews by itself until cancelled.','provider':'The media app this is for: Jellyfin, Plex, Emby or Silo.','currency':'The currency customers pay in.',
@@ -20,7 +20,7 @@ const L:Record<string,string>={
  'name':'What to call this. Customers may see it.','your name':'Shown on your account.','display name':'The name shown to you and on your receipts.','storefront name':'The name shown at the top of your plans page.','business name':'Your business or brand name.','organisation name':'The name of this workspace.',
  'accent colour':'The colour of buttons and highlights on your plans page.','logo url (https, optional)':'A link to your logo image (must start with https). Optional.',
  'promotion code (optional)':'Have a discount code? Enter it here.','code':'The code customers type to get the discount.','valid for days':'How many days the code works for.','total usage limit':'How many times this can be used in total.','limit per customer':'How many times one customer can use it.',
- 'discount type':'A percentage off, or a fixed amount off.','percentage (1–99) or minor currency units':'For a percentage, enter 1 to 99. For a fixed amount, enter pence or cents.',
+ 'discount type':'A percentage off, or a fixed amount off.','percentage (1–99) or amount off':'For a percentage, enter 1 to 99. For a fixed amount, enter it as money, such as 2.50.',
  'hours':'How long the trial lasts, in hours.','trial hours':'How long the trial lasts, in hours.','duration in hours (0 = permanent)':'How long this lasts in hours. Enter 0 to make it permanent.',
  'grace days':'Extra days of access after a payment fails before access stops.','customer expiry notice (days before)':'How many days before a plan ends customers get a reminder.','low wholesale credit warning below':'You get a warning when your credit balance drops below this number.',
  'maximum active customers (optional)':'Limit how many customers can be active at once. Leave empty for no limit.','daily registration cap':'Limits how many new sign-ups are allowed per day. Helps stop abuse.',

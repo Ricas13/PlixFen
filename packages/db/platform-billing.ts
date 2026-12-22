@@ -13,7 +13,7 @@ export async function configurePlatformRate(user:string,org:string,start:string,
 }
 export async function generateClosedPlatformStatements(){
  const c=await pool.connect();try{await c.query('BEGIN');
- const rates=await c.query("SELECT r.*,r.period_start::text AS start,r.period_end::text AS finish FROM platform_billing_rates r WHERE r.period_end<=(now() AT TIME ZONE 'UTC')::date AND NOT EXISTS(SELECT 1 FROM platform_billing_statements s WHERE (s.organisation_id,s.period_start)=(r.organisation_id,r.period_start)) ORDER BY r.period_end LIMIT 100 FOR UPDATE OF r SKIP LOCKED");
+ const rates=await c.query("SELECT r.*,r.period_start::text AS start,r.period_end::text AS finish FROM platform_billing_rates r WHERE r.period_end<=(now() AT TIME ZONE 'UTC')::date AND NOT EXISTS(SELECT 1 FROM platform_billing_statements s WHERE (s.organisation_id,s.period_start)=(r.organisation_id,r.period_start)) AND (SELECT count(*) FROM platform_usage_daily u WHERE u.organisation_id=r.organisation_id AND u.day>=r.period_start AND u.day<r.period_end)=r.period_end-r.period_start ORDER BY r.period_end LIMIT 100 FOR UPDATE OF r SKIP LOCKED");
  let count=0;for(const r of rates.rows){const period=billingPeriod(r.start);const u=await c.query('SELECT active_paid_customers FROM platform_usage_daily WHERE organisation_id=$1 AND day>=$2::date AND day<$3::date ORDER BY day',[r.organisation_id,r.start,r.finish]);
  // Missing metering data is a blocker, not a zero-use day. The date PK
  // prevents duplicate days; complete coverage is needed for either basis.

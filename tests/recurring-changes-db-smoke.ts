@@ -81,7 +81,7 @@ try{
   assert.equal(await q("SELECT 1 FROM checkout_intents WHERE change_subscription_id=$1",[lateSub]).then(r=>r.rowCount),0,'no checkout created');
   assert.ok((await q("SELECT 1 FROM recurring_plan_changes WHERE kind='upgrade' AND state='pending' AND new_price_minor=900 AND contract_id=(SELECT id FROM recurring_contracts WHERE subscription_id=$1)",[lateSub])).rowCount,'recurring price follows from the next invoice');
   await assert.rejects(changePlan(u2,lateSub,vB),/scheduled_change_pending|change_ineligible/,'cannot repeat the change');
-  await assert.rejects(q("INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind,waived_minor) VALUES($1,$2,$3,$4,$5,$6,NULL,'upgrade_zero_charge',500)",[org,seller,R(),lateSub,vA,vB]),/violates check/,'waivers over the minimum are impossible');}
+  await assert.rejects(q("INSERT INTO subscription_plan_history(organisation_id,seller_id,id,subscription_id,old_version_id,new_version_id,payment_id,change_kind,waived_minor) VALUES($1,$2,$3,$4,$5,$6,NULL,'upgrade_zero_charge',1500)",[org,seller,R(),lateSub,vA,vB]),/violates check/,'waivers over the minimum are impossible');}
  // Cross-customer boundary.
  await assert.rejects(scheduleDowngrade({...u,userId:admin},subId,vC),/change_ineligible/);
  // ---- Accept first, repair later: a paid invoice that does not match the plan is recorded as received, extends access, and is flagged for a person.

@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {returnOrigin} from './request-origin.ts';
 import {pool} from './connection.ts';
+import {noteException} from './payment-exception-log.ts';
 import {decryptCredential} from '../domain/media-discovery.ts';
 import {paypalToken,type PayPalCredentials} from '../domain/paypal.ts';
 import {createPayPalProduct,createPayPalPlan,createPayPalSubscription,getPayPalSubscription,listPayPalTransactions,cancelPayPalSubscription,type PayPalTransaction} from '../domain/paypal-subscriptions.ts';
@@ -45,13 +46,16 @@ async function settleTransaction(contractId:string,scope:string[],tx:PayPalTrans
  const dup=await c.query('SELECT 1 FROM recurring_invoice_receipts WHERE organisation_id=$1 AND seller_id=$2 AND merchant_id=$3 AND external_invoice_id=$4',[...scope,contract.merchant_id,tx.id]);if(dup.rowCount){await c.query('COMMIT');return 'duplicate' as const;}
  const qr=await c.query('SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[...scope,contract.checkout_id]);const q=qr.rows[0];
  const merchant=(await c.query('SELECT external_account_id FROM merchant_accounts WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,contract.merchant_id])).rows[0];
- if(Number(q.price_minor)!==tx.amountMinor||q.currency!==tx.currency)throw Error('settlement_mismatch');
- if(contract.status==='ended')throw Error('recurring_requires_review');
+ // Accept first, repair later: PayPal confirmed (authenticated readback) that this money was collected for this subscription, so it is recorded, and anything unusual is listed for a person.
+ const flags:{kind:string;code?:string;detail:string}[]=[];
+ if(Number(q.price_minor)!==tx.amountMinor||q.currency!==tx.currency)flags.push({kind:'amount_differs',detail:'PayPal collected '+(tx.amountMinor/100).toFixed(2)+' '+tx.currency+' but the plan costs '+(Number(q.price_minor)/100).toFixed(2)+' '+q.currency+'. Access was given as for the plan; check whether to top up or refund.'});
+ if(contract.status==='ended')flags.push({kind:'needs_review',code:'contract_already_ended',detail:'This subscription had already been ended when a payment for it arrived. Access was extended anyway; check whether to refund.'});
  const duration=Number(q.duration_days)*86400000;let sub=contract.subscription_id as string|null,start=tx.time;
  if(sub){const cur=(await c.query('SELECT * FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 FOR UPDATE',[...scope,sub])).rows[0];
-  if(!cur||cur.version_id!==q.version_id||cur.server_id!==q.server_id||!['paid','expired'].includes(cur.state))throw Error('recurring_requires_review');
+  if(!cur)throw Error('recurring_requires_review');
+  if(cur.version_id!==q.version_id||cur.server_id!==q.server_id||!['paid','expired'].includes(cur.state))flags.push({kind:'needs_review',code:'invoice_off_schedule',detail:'The customer\'s plan has changed since this PayPal subscription started. Access was extended; check the plan and price are right.'});
   const end=new Date(cur.period_end);if(tx.time.getTime()<=end.getTime())start=end;}
- else if(q.state!=='pending')throw Error('recurring_requires_review');
+ else if(q.state!=='pending')flags.push({kind:'paid_after_expiry',detail:'The first payment arrived after its checkout had closed. Access was given anyway.'});
  const end=new Date(start.getTime()+duration),payment=randomUUID(),purchase=sub?randomUUID():q.id;
  if(sub){
   await c.query("INSERT INTO checkout_intents(organisation_id,seller_id,id,customer_id,merchant_id,version_id,server_id,provider,name,price_minor,currency,duration_days,state,expires_at,subscription_id,billing_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'settled',now(),$13,'recurring')",[...scope,purchase,q.customer_id,q.merchant_id,q.version_id,q.server_id,q.provider,q.name+' — renewal',q.price_minor,q.currency,q.duration_days,sub]);
@@ -62,10 +66,11 @@ async function settleTransaction(contractId:string,scope:string[],tx:PayPalTrans
   await c.query("UPDATE checkout_intents SET state='settled',subscription_id=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,q.id,sub]);
  }
  const ev=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'paypal',$4,'subscription.payment') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,merchant.external_account_id,'sub-payment:'+tx.id]);if(!ev.rowCount)throw Error('settlement_event_conflict');
- await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,contract.merchant_id,purchase,tx.id,q.price_minor,q.currency]);
- await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,start,end,q.price_minor,q.currency]);
+ await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,contract.merchant_id,purchase,tx.id,tx.amountMinor,tx.currency]);
+ await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,start,end,tx.amountMinor,tx.currency]);
  await c.query('INSERT INTO recurring_invoice_receipts VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,contract.merchant_id,tx.id,contract.id,payment,start,end]);
- await c.query("UPDATE recurring_contracts SET subscription_id=$4,status='active' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id,sub]);
+ await c.query("UPDATE recurring_contracts SET subscription_id=$4,status=CASE WHEN status='ended' THEN 'ended' ELSE 'active' END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id,sub]);
+ for(const f of flags)await noteException(c,scope,contract.merchant_id,'paypal',{paymentId:tx.id,kind:f.kind,code:f.code,payment,checkout:purchase,subscription:sub,customer:q.customer_id,amount:tx.amountMinor,expected:Number(q.price_minor),currency:tx.currency,detail:f.detail});
  await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...scope,randomUUID(),'sandbox-payment:'+payment,JSON.stringify({subscriptionId:sub,testMode:true})]);
  await c.query('COMMIT');return 'settled' as const;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
@@ -95,10 +100,12 @@ export async function syncPayPalContract(contractId:string,scope:string[],fetche
   if(expired.rowCount)await c.query("UPDATE recurring_contracts SET status='ended',last_synced_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contractId]);
   else await c.query('UPDATE recurring_contracts SET last_synced_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,contractId]);
  }else{
+  // PayPal is the authority: a subscription we had given up on (its approval came after our checkout expired) but which PayPal is billing is live, and must be cancellable.
+  if(cur.status==='ended'&&sub.status==='ACTIVE')status='active';
   // A subscription only stays "past due" while PayPal reports failures or suspension and no newer payment settled.
   if(cur.status!=='ended'&&cur.subscription_id&&(sub.status==='SUSPENDED'||sub.failedPayments>0)&&!results.includes('settled'))status='past_due';
   else if(cur.status==='past_due'&&sub.status==='ACTIVE'&&sub.failedPayments===0)status='active';
-  await c.query('UPDATE recurring_contracts SET status=$4,last_synced_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,contractId,status]);
+  await c.query('UPDATE recurring_contracts SET status=$4,cancel_at_end=CASE WHEN status=\'ended\' AND $4=\'active\' THEN false ELSE cancel_at_end END,last_synced_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3',[...scope,contractId,status]);
  }
  await c.query('COMMIT');
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
