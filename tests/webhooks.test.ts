@@ -5,7 +5,7 @@ test('webhook addresses must be https to a public name',()=>{
 });
 test('signatures verify, and fail on any change or an old timestamp',()=>{
  const body='{"a":1}',ts=String(Math.floor(Date.now()/1000)),sig=signPayload('whsec_x',ts,body);
- assert.ok(verifySignature('whsec_x',ts,body,sig));assert.ok(!verifySignature('whsec_y',ts,body,sig));assert.ok(!verifySignature('whsec_x',ts,body+' ',sig));assert.ok(!verifySignature('whsec_x',ts,body,sig.slice(0,-1)+'0'));
+ assert.ok(verifySignature('whsec_x',ts,body,sig));assert.ok(!verifySignature('whsec_y',ts,body,sig));assert.ok(!verifySignature('whsec_x',ts,body+' ',sig));assert.ok(!verifySignature('whsec_x',ts,body,sig.replace(/.$/,c=>c==='0'?'1':'0')));
  const old=String(Math.floor(Date.now()/1000)-3600);assert.ok(!verifySignature('whsec_x',old,body,signPayload('whsec_x',old,body)),'replays outside the window fail');assert.ok(!verifySignature('whsec_x','abc',body,sig));
 });
 test('retries back off and eventually stop',()=>{assert.equal(retryDelayMinutes(1),1);assert.equal(retryDelayMinutes(6),1440);assert.equal(retryDelayMinutes(7),null);});

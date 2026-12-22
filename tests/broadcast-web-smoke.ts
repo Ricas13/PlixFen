@@ -28,7 +28,7 @@ try{
  r=await raw_('POST','/unsubscribe',null,{t:tok},{},false);assert.equal(r.status,200);assert.equal((await q('SELECT email FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].email,'someone@c.test');
  // Mail apps' own "Unsubscribe" button: the mail provider posts to the link itself, from no page of ours.
  const one=unsubscribeToken(process.env.AUTH_ENCRYPTION_KEY??'',A.org,A.seller,'oneclick@c.test');r=await fetch(base+'/unsubscribe?t='+one,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'List-Unsubscribe=One-Click'});assert.equal(r.status,200);assert.equal((await q("SELECT 1 FROM email_optouts WHERE organisation_id=$1 AND email='oneclick@c.test'",[A.org])).rowCount,1);
- r=await raw_('POST','/unsubscribe',null,{t:tok.slice(0,-2)+'00'},{},false);assert.equal(r.status,400,'a changed link is refused');
+ r=await raw_('POST','/unsubscribe',null,{t:tok.replace(/.$/,c=>c==='0'?'1':'0')},{},false);assert.equal(r.status,400,'a changed link is refused');
  assert.equal((await q('SELECT count(*)::int n FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].n,2);
  console.log('Broadcast web checks: page gating, template save, public opt-out');
 }finally{
