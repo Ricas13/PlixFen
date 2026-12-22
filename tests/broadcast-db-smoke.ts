@@ -18,7 +18,7 @@ try{
  await q('INSERT INTO notification_preferences(organisation_id,seller_id,customer_id,email_enabled) VALUES($1,$2,$3,false)',[A.org,A.seller,quiet]).catch(async()=>{await q('UPDATE notification_preferences SET email_enabled=false WHERE customer_id=$1',[quiet]);});
  const tok=unsubscribeToken(process.env.AUTH_ENCRYPTION_KEY!,A.org,A.seller,'stop@c.test');await unsubscribe(tok);await unsubscribe(tok);
  assert.equal((await q('SELECT count(*)::int n FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].n,1,'opting out twice is harmless');
- await assert.rejects(unsubscribe('garbage'),/invalid_link/);await assert.rejects(unsubscribe(tok.slice(0,-3)+'000'),/invalid_link/);
+ await assert.rejects(unsubscribe('garbage'),/invalid_link/);await assert.rejects(unsubscribe(tok.replace(/.$/,c=>c==='0'?'1':'0')),/invalid_link/);
  // audiences never include erased, opted-out or e-mail-off people
  assert.equal(await audienceSize(A.actor,'all'),3,'fixture + active + lapsed');assert.equal(await audienceSize(A.actor,'active'),1);assert.equal(await audienceSize(A.actor,'lapsed'),1);assert.equal(await audienceSize(A.actor,'never'),1);
  await assert.rejects(audienceSize(A.actor,'constructor'),/invalid_message/);await assert.rejects(audienceSize({...A.actor,userId:A.cuser},'all'),/forbidden/);
