@@ -18,7 +18,7 @@ import {expireUnlaunchedFundedCheckouts} from '../../packages/db/checkout-fundin
 import {snapshotPlatformUsage} from '../../packages/db/platform.ts';
 import {pool,migrate} from '../../packages/db/connection.ts';
 import {refreshServer} from '../../packages/db/media.ts';
-import {reconcileSandboxSilo} from '../../packages/db/sandbox-delivery.ts';
+import {reconcileSandboxSilo,dueForReconcile} from '../../packages/db/sandbox-delivery.ts';
 import {finalizeCreditHold} from '../../packages/db/credit-holds.ts';
 import {claimJob,finishJob} from '../../packages/db/jobs.ts';
 await migrate();
@@ -34,9 +34,9 @@ async function sweep(){
  await pool.query('DELETE FROM web_sessions WHERE expires_at<=now()');
  await guarded('rate-limit-prune',()=>pruneRateLimits());
  await pool.query('DELETE FROM stripe_connect_states WHERE expires_at<=now()');
- await deliverPasswordResets();
- await queuePaymentNotices();await processNotifications();
- await refreshSeerrAccounts();
+ await guarded('password-resets',()=>deliverPasswordResets());
+ await guarded('staff-notices',async()=>{await queuePaymentNotices();await processNotifications();});
+ await guarded('seerr-accounts',()=>refreshSeerrAccounts());
  await guarded('seerr-enforcement',()=>enforceSeerrEntitlements());
  await guarded('custom-domains',()=>recheckDomains());
  await guarded('paypal-reconciliation',()=>reconcileOpenPayPalContracts());
@@ -48,19 +48,20 @@ async function sweep(){
  await pool.query("UPDATE media_servers m SET stream_limit_verified=false FROM sandbox_capability_attestations a WHERE (m.organisation_id,m.id)=(a.organisation_id,a.server_id) AND a.expires_at<=now() AND m.stream_limit_verified");
  await pool.query('DELETE FROM user_totp_setup WHERE expires_at<=now()');
  await pool.query("UPDATE commercial_subscriptions SET state='expired' WHERE state IN ('paid','trial') AND period_end<=now()");
- await snapshotPlatformUsage();
- await generateClosedPlatformStatements();
- await expireUnlaunchedFundedCheckouts();
+ await guarded('platform-usage',()=>snapshotPlatformUsage());
+ await guarded('platform-statements',()=>generateClosedPlatformStatements());
+ await guarded('expired-checkouts',()=>expireUnlaunchedFundedCheckouts());
  await pool.query("UPDATE provider_jobs SET state='failed',lease_token=NULL,lease_until=NULL,last_error='attempts_exhausted' WHERE state='running' AND attempts>=8 AND lease_until<=now()");
  const expired=await pool.query("SELECT organisation_id,seller_id,operation_key FROM credit_holds WHERE state='reserved' AND expires_at<=now() ORDER BY expires_at LIMIT 100");
  for(const row of expired.rows)try{await finalizeCreditHold({organisationId:row.organisation_id,sellerId:row.seller_id},row.operation_key,'release');}catch{console.warn('Credit hold release needs review');}
  const servers=await pool.query("SELECT organisation_id,id FROM media_servers WHERE encrypted_api_key IS NOT NULL AND (last_discovery_attempt_at IS NULL OR last_discovery_attempt_at<now()-interval '1 hour') ORDER BY last_discovery_attempt_at NULLS FIRST LIMIT 3");
  for(const server of servers.rows){await pool.query('UPDATE media_servers SET last_discovery_attempt_at=now() WHERE organisation_id=$1 AND id=$2',[server.organisation_id,server.id]);try{await refreshServer({organisationId:server.organisation_id,userId:null},server.id);}catch{console.warn('Provider discovery needs review');}}
- await processSandboxMigration();
- const job=await claimJob('sandbox_reconcile');if(job){try{const result=await reconcileSandboxSilo(job.organisation_id,job.seller_id,job.payload.subscriptionId);if(result.state==='needs_review')await finishJob(job.lease_token,false,'provider_needs_review');else await finishJob(job.lease_token,true);}catch{await finishJob(job.lease_token,false,'desired_access_failed');}}
+ await guarded('migrations',()=>processSandboxMigration());
+ // New payments, grants and disputes queue a job. Work through what is waiting (up to a minute's worth) so ten people buying at once are not served one every 15 seconds.
+ const until=Date.now()+60000;for(let n=0;n<50&&Date.now()<until&&!stopping;n++){const job=await claimJob('sandbox_reconcile');if(!job)break;try{const result=await reconcileSandboxSilo(job.organisation_id,job.seller_id,job.payload.subscriptionId);if(result.state==='needs_review')await finishJob(job.lease_token,false,'provider_needs_review');else await finishJob(job.lease_token,true);}catch{await finishJob(job.lease_token,false,'desired_access_failed');}}
  // Recompute desired policy after temporary overrides or membership expiry.
  // Never treat this as external provisioning or successful suspension.
- const due=await pool.query("SELECT s.organisation_id,s.seller_id,s.id FROM commercial_subscriptions s LEFT JOIN desired_access d ON (d.organisation_id,d.seller_id,d.subscription_id)=(s.organisation_id,s.seller_id,s.id) WHERE d.updated_at IS NULL OR d.updated_at<now()-interval '1 minute' ORDER BY d.updated_at NULLS FIRST LIMIT 100");
+ const due={rows:await dueForReconcile(100)};
  for(const row of due.rows)try{await reconcileSandboxSilo(row.organisation_id,row.seller_id,row.id);}catch{console.warn('Desired-access reconciliation needs review');}
  await pool.query("UPDATE worker_heartbeats SET last_seen_at=now(),status='idle' WHERE worker_name='operations'");
  }finally{await lock.query('SELECT pg_advisory_unlock(183761444)').catch(()=>{});lock.release();}

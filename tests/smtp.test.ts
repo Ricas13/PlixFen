@@ -4,8 +4,8 @@ import {addressPrivate,resolvePublic,ipv4Private,ipv6Private} from '../packages/
 import {validateSmtp,transportOptions,smtpErrorCode,formatFrom,emailValid} from '../packages/domain/smtp.ts';
 const ok={host:'SMTP.Example.com',port:587,username:'u',password:'p',fromAddress:'hello@example.com',fromName:'Acme "Streams"\n'};
 test('private, loopback, link-local and metadata addresses are refused',()=>{
- for(const ip of ['127.0.0.1','10.1.2.3','172.16.0.1','172.31.255.255','192.168.1.1','169.254.169.254','100.64.0.1','0.0.0.0','224.0.0.1','255.255.255.255','198.18.0.1','::1','::','fe80::1','fd00::1','fc00::1','::ffff:127.0.0.1','::ffff:10.0.0.1','::ffff:7f00:1','2001:db8::1','ff02::1'])assert.equal(addressPrivate(ip),true,ip);
- for(const ip of ['8.8.8.8','1.1.1.1','93.184.216.34','172.15.0.1','172.32.0.1','2606:4700:4700::1111'])assert.equal(addressPrivate(ip),false,ip);
+ for(const ip of ['127.0.0.1','10.1.2.3','172.16.0.1','172.31.255.255','192.168.1.1','169.254.169.254','100.64.0.1','0.0.0.0','224.0.0.1','255.255.255.255','198.18.0.1','::1','::','fe80::1','fd00::1','fc00::1','::ffff:127.0.0.1','::ffff:10.0.0.1','::ffff:7f00:1','2001:db8::1','ff02::1','::7f00:1','::10.0.0.1','fec0::1','2002:7f00:1::1','2001::1','3fff:1::1','64:ff9b::a00:1','100::1'])assert.equal(addressPrivate(ip),true,ip);
+ for(const ip of ['8.8.8.8','1.1.1.1','93.184.216.34','172.15.0.1','172.32.0.1','2606:4700:4700::1111','2001:4860:4860::8888','2a00:1450:4009::1'])assert.equal(addressPrivate(ip),false,ip);
  assert.equal(ipv4Private('999.1.1.1'),true,'malformed is refused');assert.equal(ipv6Private('[::1]'),true);
 });
 test('only host names that resolve to public addresses are usable, and the vetted address is the one connected to',async()=>{

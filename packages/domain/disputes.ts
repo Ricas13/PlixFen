@@ -14,7 +14,8 @@ export function parseStripeDispute(raw:Buffer,header:string,secret:string,nowSec
  verifyStripeSignature(raw,header,secret,nowSeconds);const event=obj(JSON.parse(raw.toString('utf8')));
  if(typeof event.type!=='string'||!disputeEventTypes.includes(event.type))return null;
  if(event.livemode!==false)throw new Error('live_payments_disabled');
- const d=obj(obj(event.data).object);if(d.livemode!==false||!Number.isSafeInteger(d.amount)||Number(d.amount)<1)throw bad();
+ const d=obj(obj(event.data).object);if(typeof d.payment_intent!=='string'||!isSupportedCurrency(String(d.currency??'').toUpperCase()))return null; // not a PlixFen sale
+ if(d.livemode!==false||!Number.isSafeInteger(d.amount)||Number(d.amount)<1)throw bad();
  const status=typeof d.status==='string'?stripeState[d.status]:undefined;if(!status)throw bad();
  const currency=String(d.currency??'').toUpperCase();if(!isSupportedCurrency(currency))throw bad();
  const due=Number(obj(d.evidence_details??{}).due_by);

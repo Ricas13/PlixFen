@@ -50,12 +50,15 @@ export async function enforceSeerrEntitlements(fetcher:typeof fetch=fetch){
  const rows=await pool.query(`SELECT o.organisation_id,o.seller_id,o.subscription_id,o.server_id,o.external_user_id,o.seerr_user_id,o.state,a.username,i.base_url,i.credential_box,i.movie_quota_limit,i.movie_quota_days,i.tv_quota_limit,i.tv_quota_days FROM seerr_account_observations o JOIN seerr_instances i ON (i.organisation_id,i.server_id)=(o.organisation_id,o.server_id) JOIN sandbox_assignments a ON (a.organisation_id,a.seller_id,a.subscription_id)=(o.organisation_id,o.seller_id,o.subscription_id) WHERE i.enabled AND i.enforce AND o.state IN ('linked','missing') AND (o.enforced_at IS NULL OR o.enforced_at<now()-interval '10 minutes' OR o.instance_revision<>i.revision) ORDER BY o.enforced_at NULLS FIRST LIMIT 10`);
  let n=0;
  for(const r of rows.rows){
-  const cfg={url:r.base_url as string,apiKey:decryptCredential(r.credential_box,master(),context(r.organisation_id,r.server_id)),allowedOrigins:allowed()};
   const quotas:Quotas={movieLimit:r.movie_quota_limit,movieDays:r.movie_quota_days,tvLimit:r.tv_quota_limit,tvDays:r.tv_quota_days};
   let state:'in_sync'|'applied'|'protected'|'failed'='failed',desired=PERMISSION_NONE,seerrId:number|null=r.seerr_user_id,linked=r.state==='linked',fresh=false;
   try{
+   const cfg={url:r.base_url as string,apiKey:decryptCredential(r.credential_box,master(),context(r.organisation_id,r.server_id)),allowedOrigins:allowed()};
    desired=(await resolveDesiredAccess(r.organisation_id,r.seller_id,r.subscription_id)).policy.enabled?PERMISSION_REQUEST:PERMISSION_NONE;
-   if(!linked){if(desired!==PERMISSION_REQUEST)continue;seerrId=await importJellyfinUser(cfg,r.external_user_id,fetcher);linked=true;fresh=true;}
+   if(!linked){if(desired!==PERMISSION_REQUEST){
+    // Nothing to do, but note that we looked: unmarked rows sort first, and enough of them would keep every other customer from ever being reached.
+    await pool.query('UPDATE seerr_account_observations SET enforced_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3',[r.organisation_id,r.seller_id,r.subscription_id]);continue;}
+   seerrId=await importJellyfinUser(cfg,r.external_user_id,fetcher);linked=true;fresh=true;}
    state=(await enforceSeerrUser(cfg,Number(seerrId),desired,quotas,fetcher,{freshlyImported:fresh})).state;
   }catch{state='failed';}
   await pool.query("UPDATE seerr_account_observations SET desired_permissions=$4,enforcement_state=$5,enforced_at=now(),state=CASE WHEN $6 THEN 'linked' ELSE state END,seerr_user_id=coalesce($7,seerr_user_id),permissions=CASE WHEN $5 IN ('in_sync','applied') THEN $4 ELSE permissions END,instance_revision=(SELECT revision FROM seerr_instances i WHERE (i.organisation_id,i.server_id)=($1,$8)) WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3",[r.organisation_id,r.seller_id,r.subscription_id,desired,state==='protected'?'protected':state,linked,seerrId,r.server_id]);

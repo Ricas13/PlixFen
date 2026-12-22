@@ -22,12 +22,14 @@ try{
  r=await raw_('POST','/broadcasts/send',admin,{segment:'all',subject:'Hi',body:'Hello'});assert.equal(r.status,400,'sending without own email is refused with a message');assert.ok((await r.text()).includes('own email server'));
  assert.equal((await raw_('POST','/templates/save',admin,{name:'Welcome',subject:'Hi {{name}}',body:'Hello'})).status,303);
  // the public opt-out works without signing in, needs a valid signed link, and only affects that address at that seller
- const tok=unsubscribeToken('',A.org,A.seller,'someone@c.test');
+ const tok=unsubscribeToken(process.env.AUTH_ENCRYPTION_KEY??'',A.org,A.seller,'someone@c.test');
  r=await raw_('GET','/unsubscribe?t='+tok,null);assert.equal(r.status,200);assert.ok((await r.text()).includes('Stop these emails'));
  assert.equal((await q('SELECT count(*)::int n FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].n,0,'opening the link alone changes nothing');
  r=await raw_('POST','/unsubscribe',null,{t:tok},{},false);assert.equal(r.status,200);assert.equal((await q('SELECT email FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].email,'someone@c.test');
+ // Mail apps' own "Unsubscribe" button: the mail provider posts to the link itself, from no page of ours.
+ const one=unsubscribeToken(process.env.AUTH_ENCRYPTION_KEY??'',A.org,A.seller,'oneclick@c.test');r=await fetch(base+'/unsubscribe?t='+one,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'List-Unsubscribe=One-Click'});assert.equal(r.status,200);assert.equal((await q("SELECT 1 FROM email_optouts WHERE organisation_id=$1 AND email='oneclick@c.test'",[A.org])).rowCount,1);
  r=await raw_('POST','/unsubscribe',null,{t:tok.slice(0,-2)+'00'},{},false);assert.equal(r.status,400,'a changed link is refused');
- assert.equal((await q('SELECT count(*)::int n FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].n,1);
+ assert.equal((await q('SELECT count(*)::int n FROM email_optouts WHERE organisation_id=$1',[A.org])).rows[0].n,2);
  console.log('Broadcast web checks: page gating, template save, public opt-out');
 }finally{
  const soft=async(sql:string,a:unknown[]=[])=>{try{await q(sql,a);}catch(e:any){if(!['42501','23503','P0001'].includes(e.code))throw e;}};

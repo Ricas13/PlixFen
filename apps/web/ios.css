@@ -162,8 +162,8 @@ body.scrolled .top{border-bottom-color:var(--glass-line)}
 .sheet-panel{background:var(--glass-strong);-webkit-backdrop-filter:saturate(180%) blur(34px);backdrop-filter:saturate(180%) blur(34px);border:1px solid var(--glass-line);border-bottom:0}
 .sheet-panel .sheet-list{background:var(--glass)}
 .coach{background:var(--glass-strong)}
-input,select,textarea,.editor input:not([type=checkbox]),.editor select{background:rgba(255,255,255,.05)!important;color:var(--text);border:1px solid var(--glass-line)!important}
-:root[data-theme=light] input,:root[data-theme=light] select,:root[data-theme=light] textarea{background:rgba(255,255,255,.7)!important}
+input:not([type=checkbox]),select,textarea,.editor select{background:rgba(255,255,255,.05)!important;color:var(--text);border:1px solid var(--glass-line)!important}
+:root[data-theme=light] input:not([type=checkbox]),:root[data-theme=light] select,:root[data-theme=light] textarea{background:rgba(255,255,255,.7)!important}
 input:focus,select:focus,textarea:focus{outline:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 28%,transparent);border-color:color-mix(in srgb,var(--accent) 60%,transparent)!important}
 .button.secondary,button.secondary{background:rgba(255,255,255,.07);border:1px solid var(--glass-line);color:var(--text)}
 :root[data-theme=light] .button.secondary{background:rgba(0,0,0,.05)}
@@ -179,7 +179,7 @@ table{background:transparent}th,td{border-color:var(--glass-line)!important}
 @media(max-width:760px){
  body::before{background:radial-gradient(90vw 60vw at 90% -5%,rgba(64,120,255,.30),transparent 62%),radial-gradient(80vw 60vw at -10% 30%,rgba(150,70,255,.18),transparent 60%)}
  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
- .button,button,input,select{min-height:44px}
+ .button,button,input:not([type=checkbox]),select{min-height:44px}
  .grid{grid-template-columns:1fr!important}
  .editor{max-width:100%}
  .streams-row{grid-template-columns:1fr!important}
@@ -426,9 +426,6 @@ body:has(.orbs)::before{display:none}
 body:has(.acting-bar) .top{top:44px}@media(max-width:760px){body:has(.acting-bar) .top{top:76px}}
 
 /* Impersonation: an unmissable bar on every page while acting as someone else */
-.acting-bar{position:sticky;top:0;z-index:90;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 16px;background:#ff9f0a;color:#1a1100;font-size:.8125rem;line-height:1.35}
-.acting-bar form{margin:0}.acting-bar .button{background:#1a1100;color:#fff;box-shadow:none;padding:6px 12px;border-radius:10px;font-size:.8125rem}
-body:has(.acting-bar) .top{top:44px}@media(max-width:760px){body:has(.acting-bar) .top{top:76px}}
 /* "Why this access?" */
 .why-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}.why-list li{display:flex;gap:10px;align-items:flex-start;line-height:1.4}
 .why-dot{flex:none;width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:.75rem;font-weight:800;margin-top:1px}.why-dot.ok{background:color-mix(in srgb,#34c759 28%,transparent);color:#34c759}.why-dot.bad{background:color-mix(in srgb,#ff453a 28%,transparent);color:#ff453a}
@@ -436,3 +433,29 @@ body:has(.acting-bar) .top{top:44px}@media(max-width:760px){body:has(.acting-bar
 
 /* status pills never wrap; list rows keep the pill on one line */
 .item .pill,.pill[class*="state-"]{white-space:nowrap;flex-shrink:0}
+
+/* Second visual review */
+.item.with-actions{flex-wrap:wrap}.item.with-actions>div:first-child{flex:1 1 220px;min-width:0}.row-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row-actions .editor{display:block;margin:0}
+textarea{font:inherit;width:100%;padding:12px;border-radius:var(--r-md);color:var(--text);resize:vertical}
+.item .button{white-space:nowrap;flex:none}.theme-toggle,.shop-top .button{white-space:nowrap}
+.viz-section+.card{margin-top:16px}
+.table-wrap td code{white-space:nowrap;word-break:normal}
+@media(max-width:760px){
+ /* Small number cards sit two across, like the growth page, instead of one long column. */
+ .grid:has(>.card>.stat){grid-template-columns:1fr 1fr!important}.stat{font-size:1.375rem;overflow-wrap:anywhere}
+ /* A long status drops under its text instead of squeezing it into a narrow column. */
+ .list .item{flex-wrap:wrap;gap:6px 12px}.list .item>div:first-child{flex:1 1 62%;min-width:0}.item>.label,.item>span.label{white-space:normal}
+ /* Confirmation boxes open inside the row, so no button position can push them off the screen. */
+ .confirm[open]{flex:1 1 100%;width:100%}.confirm .confirm-pop,.confirm .confirm-pop.wide{position:static;min-width:0;width:auto;margin-top:10px;transform:none}
+}
+/* A list inside a card is part of that card: no second, brighter panel, and space before whatever follows. */
+.card .card.list{background:transparent;border:1px solid var(--glass-line);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;margin:0 0 18px}
+.card .card.list+h3{margin-top:22px}
+/* Amber and red words need darker shades on white. */
+:root[data-theme=light] :is(.state-paused,.state-buffering){color:#8f5600}
+:root[data-theme=light] :is(.button.danger,button.danger,.pill.bad){color:#b3261e}
+:root[data-theme=light] .attn-critical .pill{color:#b3261e}
+.editor label.check:has(>.tip){padding-right:26px}
+/* Charts are drawn 640 units wide and shrink to about half that on a phone, so their words are drawn larger and sit on the lines, not beside them. */
+@media(max-width:760px){.viz-ytick,.viz-xtick{font-size:21px}.viz-label{font-size:23px}.viz-ytick{text-anchor:start;transform:translate(-44px,-9px)}}
+.card>form+form,.card>.editor+.editor{margin-top:12px}

@@ -32,10 +32,13 @@ async function load(org:string,seller:string){
  const cfg:TransportConfig={host:r.host,port:r.port,username:r.username,password:decryptCredential(r.credential_box,key(),context(org,seller)),fromName:r.from_name,fromAddress:r.from_address,replyTo:r.reply_to??undefined};
  return {cfg,enabled:Boolean(r.enabled),verified:Boolean(r.verified_at)};
 }
-async function deliver(cfg:TransportConfig,to:string,subject:string,text:string,deps:{lookup?:Lookup;mailer?:Mailer}){
+export type MailDeps={lookup?:Lookup;mailer?:Mailer;deadlineMs?:number;headers?:Record<string,string>};
+// One deadline for the whole conversation: the seller chooses the server, and one that answers a byte at a time never trips an idle timeout.
+async function deliver(cfg:TransportConfig,to:string,subject:string,text:string,deps:MailDeps){
  if(!emailValid(to))throw Error('invalid_recipient');
  const t=await (deps.mailer??realMailer)(await transportOptions(cfg,deps.lookup??realLookup,allowPrivate()));
- try{await t.sendMail({from:formatFrom(cfg.fromName,cfg.fromAddress),to,subject:subject.replace(/[\r\n]+/g,' ').slice(0,200),text,...(cfg.replyTo?{replyTo:cfg.replyTo}:{})});}finally{t.close();}
+ let timer:NodeJS.Timeout|undefined;const late=new Promise<never>((_,no)=>{timer=setTimeout(()=>no(Object.assign(Error('timeout'),{code:'ETIMEDOUT'})),deps.deadlineMs??20000);});
+ try{await Promise.race([late,t.sendMail({from:formatFrom(cfg.fromName,cfg.fromAddress),to,subject:subject.replace(/[\r\n]+/g,' ').slice(0,200),text,...(cfg.replyTo?{replyTo:cfg.replyTo}:{}),...(deps.headers?{headers:deps.headers}:{})})]);}finally{clearTimeout(timer);t.close();}
 }
 // The test goes to the person pressing the button (their own sign-in email), at most 5 per hour, and decides whether the server may be used.
 export async function testSellerSmtp(a:Actor,deps:{lookup?:Lookup;mailer?:Mailer}={}){
@@ -50,13 +53,13 @@ export async function testSellerSmtp(a:Actor,deps:{lookup?:Lookup;mailer?:Mailer
 // Customer email for one seller: their own verified, enabled server when they have one; otherwise the platform's. A seller's server that fails is
 // reported (never silently replaced by the platform sender, which would change who the customer sees as the sender).
 export async function sellerHasOwnEmail(org:string,seller:string){return Boolean((await withSystem(()=>pool.query('SELECT 1 FROM seller_smtp WHERE organisation_id=$1 AND seller_id=$2 AND enabled AND verified_at IS NOT NULL',[org,seller]))).rowCount);}
-export async function sendForSeller(org:string,seller:string,to:string,subject:string,text:string,platformSend:(to:string,subject:string,text:string)=>Promise<void>,deps:{lookup?:Lookup;mailer?:Mailer}={}){
+export async function sendForSeller(org:string,seller:string,to:string,subject:string,text:string,platformSend:(to:string,subject:string,text:string)=>Promise<void>,deps:MailDeps={}){
  const row=sellerEmailAvailable()?await load(org,seller):null;
  if(!row||!row.enabled||!row.verified)return platformSend(to,subject,text);
  try{await deliver(row.cfg,to,subject,text,deps);await withSystem(()=>pool.query('UPDATE seller_smtp SET last_ok_at=now(),last_error=NULL WHERE organisation_id=$1 AND seller_id=$2',[org,seller]));}
  catch(e){await withSystem(()=>pool.query('UPDATE seller_smtp SET last_error=$3 WHERE organisation_id=$1 AND seller_id=$2',[org,seller,smtpErrorCode(e)]));throw e;}
 }
-export async function sendForSellerId(seller:string,to:string,subject:string,text:string,platformSend:(to:string,subject:string,text:string)=>Promise<void>,deps:{lookup?:Lookup;mailer?:Mailer}={}){
+export async function sendForSellerId(seller:string,to:string,subject:string,text:string,platformSend:(to:string,subject:string,text:string)=>Promise<void>,deps:MailDeps={}){
  const org=(await withSystem(()=>pool.query('SELECT organisation_id FROM sellers WHERE id=$1 LIMIT 1',[seller]))).rows[0]?.organisation_id as string|undefined;
  if(!org)return platformSend(to,subject,text);return sendForSeller(org,seller,to,subject,text,platformSend,deps);
 }

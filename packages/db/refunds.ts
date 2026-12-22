@@ -1,18 +1,24 @@
 import {recordWholesaleRefund} from './wholesale-refunds.ts';
-import {submitStripeTestRefund,verifyStripeTestRefund} from '../domain/stripe-refunds.ts';
+import {closeRefundedException} from './payment-exception-log.ts';
+import {submitStripeTestRefund,verifyStripeTestRefund,findStripeTestRefund} from '../domain/stripe-refunds.ts';
 import {randomUUID} from 'node:crypto';
 import {pool} from './connection.ts';
 import {parseStripeTestRefund} from '../domain/stripe-checkout.ts';
 export async function recordStripeTestRefund(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
  const evidence=parseStripeTestRefund(raw,signature,secret,nowSeconds);if(!evidence)return null;
  const c=await pool.connect();try{await c.query('BEGIN');
- const m=await c.query("SELECT organisation_id,seller_id,id FROM merchant_accounts WHERE provider='stripe' AND external_account_id=$1 AND test_mode",[evidence.account]);if(m.rowCount!==1)throw Error('merchant_not_configured');
+ const m=await c.query("SELECT organisation_id,seller_id,id FROM merchant_accounts WHERE provider='stripe' AND external_account_id=$1 AND test_mode",[evidence.account]);if(m.rowCount!==1){await c.query('COMMIT');return {status:'ignored'} as const;}
  const merchant=m.rows[0],scope=[merchant.organisation_id,merchant.seller_id];
  const p=await c.query("SELECT p.id,p.amount_minor,p.currency,q.subscription_id FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND p.merchant_id=$3 AND p.external_payment_id=$4 AND q.state='settled' FOR UPDATE OF p",[...scope,merchant.id,evidence.paymentId]);
  if(!p.rowCount){
  // Wholesale funding (credit packs and membership invoices) is paid by resellers to the administrator's merchant account.
  const w=await c.query("SELECT f.* FROM reseller_funding_purchases f WHERE f.organisation_id=$1 AND f.merchant_seller_id=$2 AND f.merchant_id=$3 AND f.state='settled' AND (f.external_payment_id=$4 OR EXISTS(SELECT 1 FROM reseller_membership_receipts r WHERE r.checkout_id=f.id AND r.external_payment_id=$4)) FOR UPDATE",[...scope,merchant.id,evidence.paymentId]);
- if(!w.rowCount)throw Error('refund_payment_not_found');const purchase=w.rows[0];
+ if(!w.rowCount){
+  // A payment we accepted but could not use (nobody matched it, or the same checkout was paid twice): refunding it at the processor is the repair, so close the item here.
+  const closed=await closeRefundedException(c,scope,'stripe',evidence.paymentId,evidence.refundedMinor);if(closed){await c.query('COMMIT');return {status:closed} as const;}
+  // Ours, but the payment has not been recorded yet: let Stripe send it again. Anything else is a sale the seller made outside PlixFen.
+  if(evidence.ours)throw Error('refund_payment_not_found');await c.query('COMMIT');return {status:'ignored'} as const;}
+ const purchase=w.rows[0];
  const event=await c.query("INSERT INTO payment_events(organisation_id,seller_id,merchant_ref,provider,event_id,kind) VALUES($1,$2,$3,'stripe',$4,'charge.refunded') ON CONFLICT DO NOTHING RETURNING event_id",[...scope,evidence.account,evidence.eventId]);
  if(!event.rowCount){await c.query('COMMIT');return {status:'refund_duplicate'} as const;}
  if(evidence.currency!==purchase.currency||evidence.refundedMinor>Number(purchase.price_minor))throw Error('settlement_mismatch');
@@ -33,7 +39,7 @@ export async function recordStripeTestRefund(raw:Buffer,signature:string,secret:
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function sellerPaymentHistory(org:string,seller:string){
- const r=await pool.query(`SELECT q.name,p.id,m.provider,p.currency,p.amount_minor,p.settled_at,coalesce(r.refunded_minor,0) AS refunded_minor,EXISTS(SELECT 1 FROM retail_refund_requests z WHERE (z.organisation_id,z.seller_id,z.payment_id)=(p.organisation_id,p.seller_id,p.id) AND z.state<>'confirmed') AS refund_pending FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(p.organisation_id,p.seller_id,p.id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND m.test_mode ORDER BY p.settled_at DESC LIMIT 100`,[org,seller]);
+ const r=await pool.query(`SELECT q.name,p.id,m.provider,p.currency,p.amount_minor,p.settled_at,coalesce(r.refunded_minor,0) AS refunded_minor,EXISTS(SELECT 1 FROM retail_refund_requests z WHERE (z.organisation_id,z.seller_id,z.payment_id)=(p.organisation_id,p.seller_id,p.id) AND z.state NOT IN ('confirmed','failed')) AS refund_pending FROM payment_transactions p JOIN checkout_intents q ON (q.organisation_id,q.seller_id,q.id)=(p.organisation_id,p.seller_id,p.checkout_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) LEFT JOIN payment_refund_totals r ON (r.organisation_id,r.seller_id,r.payment_id)=(p.organisation_id,p.seller_id,p.id) WHERE p.organisation_id=$1 AND p.seller_id=$2 AND m.test_mode ORDER BY p.settled_at DESC LIMIT 100`,[org,seller]);
  return r.rows.map(x=>({id:String(x.id),provider:String(x.provider),refundPending:Boolean(x.refund_pending),name:String(x.name),currency:String(x.currency),amountMinor:Number(x.amount_minor),refundedMinor:Number(x.refunded_minor),date:new Date(x.settled_at).toISOString().slice(0,10)}));
 }
 
@@ -57,8 +63,18 @@ export async function requestRetailRefund(a:Actor,paymentId:string,amount:number
 export async function verifyRetailRefund(a:Actor,paymentId:string,key:string,fetcher:typeof fetch=fetch){
  if(process.env.ENABLE_STRIPE_TEST_CHECKOUT!=='true')throw Error('forbidden');
  const args=[a.organisationId,a.sellerId,a.userId,paymentId];
- const query=await pool.query("SELECT r.*,p.external_payment_id,m.external_account_id FROM retail_refund_requests r JOIN memberships u ON (u.organisation_id,u.seller_id)=(r.organisation_id,r.seller_id) JOIN payment_transactions p ON (p.organisation_id,p.seller_id,p.id)=(r.organisation_id,r.seller_id,r.payment_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND u.user_id=$3 AND u.role IN ('admin','reseller') AND r.payment_id=$4 AND r.state IN ('submitted','needs_review') AND r.external_refund_id IS NOT NULL AND m.provider='stripe' AND m.test_mode",args);
+ const query=await pool.query("SELECT r.*,p.external_payment_id,m.external_account_id FROM retail_refund_requests r JOIN memberships u ON (u.organisation_id,u.seller_id)=(r.organisation_id,r.seller_id) JOIN payment_transactions p ON (p.organisation_id,p.seller_id,p.id)=(r.organisation_id,r.seller_id,r.payment_id) JOIN merchant_accounts m ON (m.organisation_id,m.seller_id,m.id)=(p.organisation_id,p.seller_id,p.merchant_id) WHERE r.organisation_id=$1 AND r.seller_id=$2 AND u.user_id=$3 AND u.role IN ('admin','reseller') AND r.payment_id=$4 AND r.state IN ('submitting','submitted','needs_review') AND m.provider='stripe' AND m.test_mode",args);
  const r=query.rows[0];if(!r)throw Error('refund_requires_review');
+ if(!r.external_refund_id){
+  // We never heard back. Ask Stripe whether it has a refund carrying our request id.
+  const found=await findStripeTestRefund({key,account:r.external_account_id,paymentId:r.external_payment_id,requestId:r.id},fetcher);
+  if(found){await pool.query("UPDATE retail_refund_requests SET external_refund_id=$4,state='submitted',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND external_refund_id IS NULL",[a.organisationId,a.sellerId,r.id,found]);r.external_refund_id=found;}
+  else{
+   // Stripe has no such refund. An hour is far longer than any request stays in flight, so after that it is safe to say it was never made and free the payment.
+   const closed=await pool.query("UPDATE retail_refund_requests SET state='failed',updated_at=now() WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND external_refund_id IS NULL AND created_at<now()-interval '1 hour' RETURNING id",[a.organisationId,a.sellerId,r.id]);
+   throw Error(closed.rowCount?'refund_not_sent':'refund_requires_review');
+  }
+ }
  await verifyStripeTestRefund({key,account:r.external_account_id,paymentId:r.external_payment_id,refundId:r.external_refund_id,amount:Number(r.requested_minor),requestId:r.id},fetcher);
  // A matching individual provider refund and cumulative signed charge evidence
  // are both required. An unrelated manual refund cannot confirm this request.

@@ -10,7 +10,10 @@ export function ipv6Private(ip:string){
  if(x==='::'||x==='::1')return true;
  const m=x.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);if(m)return ipv4Private(m[1]!);
  const hex=x.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);if(hex){const h=parseInt(hex[1]!,16),l=parseInt(hex[2]!,16);return ipv4Private([h>>8,h&255,l>>8,l&255].join('.'));}
- return /^(fc|fd|fe[89ab]|ff)/.test(x)||x.startsWith('64:ff9b:')||x.startsWith('2001:db8')||x.startsWith('2001:2:');
+ // Only 2000::/3 is public unicast. Listing the bad ranges instead missed ones such as ::a.b.c.d (IPv4-compatible) and fec0::/10. Inside it, refuse the special blocks: 2001::/23 (Teredo,
+ // benchmarking...), documentation, and 2002::/16 (6to4), which wraps an arbitrary IPv4 address.
+ const first=parseInt(x.split(':')[0]||'0',16);if(!(first>=0x2000&&first<=0x3fff))return true;
+ const second=parseInt(x.split(':')[1]||'0',16);return (first===0x2001&&(second<0x200||second===0xdb8))||first===0x2002||(first===0x3fff&&second<0x1000);
 }
 export const addressPrivate=(ip:string)=>ip.includes(':')?ipv6Private(ip):ipv4Private(ip);
 export type Lookup=(host:string)=>Promise<{address:string;family:number}[]>;

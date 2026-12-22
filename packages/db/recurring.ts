@@ -11,7 +11,7 @@ export async function handleStripeRecurringEvent(raw:Buffer,signature:string,sec
  const checkout=await c.query("SELECT * FROM checkout_intents WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND merchant_id=$4 AND billing_mode='recurring' FOR UPDATE",[...scope,e.checkoutId,merchant.id]);if(!checkout.rowCount)throw Error('checkout_not_found');const q=checkout.rows[0];
  const found=await c.query('SELECT * FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND checkout_id=$3 FOR UPDATE',[...scope,q.id]);let contract=found.rows[0];
  if(e.kind==='bind'){
- if(q.external_session_id!==e.sessionId||!['pending','settled'].includes(q.state))throw Error('settlement_mismatch');
+ if(q.external_session_id!==e.sessionId||!['pending','settled','expired'].includes(q.state))throw Error('settlement_mismatch');
  if(contract&&contract.external_subscription_id!==e.externalSubscriptionId)throw Error('settlement_conflict');
  if(!contract){const seller=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",scope);if(!seller.rowCount)throw Error('recurring_not_supported');
  await c.query("INSERT INTO recurring_contracts(organisation_id,seller_id,id,merchant_id,checkout_id,customer_id,version_id,server_id,provider,external_subscription_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_payment')",[...scope,randomUUID(),merchant.id,q.id,q.customer_id,q.version_id,q.server_id,q.provider,e.externalSubscriptionId]);}
@@ -60,7 +60,7 @@ export async function handleStripeRecurringEvent(raw:Buffer,signature:string,sec
  await c.query('INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,payment,merchant.id,purchase,e.paymentId,e.amountMinor,e.currency]);
  await c.query('INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...scope,randomUUID(),sub,payment,start,end,e.amountMinor,e.currency]);
  await c.query('INSERT INTO recurring_invoice_receipts VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[...scope,merchant.id,e.invoiceId,contract.id,payment,start,end]);
- await c.query("UPDATE recurring_contracts SET subscription_id=$4,status='active' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id,sub]);
+ await c.query("UPDATE recurring_contracts SET subscription_id=$4,status=CASE WHEN status='ended' THEN 'ended' ELSE 'active' END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...scope,contract.id,sub]);
  for(const f of flags)await noteException(c,scope,merchant.id,'stripe',{paymentId:e.paymentId,kind:f.kind,code:f.code,payment,subscription:sub,customer:q.customer_id,amount:e.amountMinor,expected:eff.price,currency:e.currency,detail:f.detail});
  if(changeRow){
   // The scheduled change takes effect with this invoice: switch the entitlement and make the new plan the contract's current plan.

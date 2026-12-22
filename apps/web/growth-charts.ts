@@ -30,7 +30,7 @@ export function barChart(o:{id:string;title:string;subtitle?:string;points:P[];f
  if(!n||pts.every(p=>p.value===0))return '<figure class="viz gv" aria-labelledby="'+esc(o.id)+'-t">'+head(o.id,o.title,o.subtitle)+'<div class="viz-empty">'+esc(o.empty??'Nothing to show yet.')+'</div></figure>';
  const hi=Math.max(0,...pts.map(p=>p.value)),lo=Math.min(0,...pts.map(p=>p.value));const top=nice(hi),bot=lo<0?-nice(-lo):0,span=top-bot;
  const iw=W-L-R,ih=H-T-B,step=iw/n,y=(v:number)=>T+ih-((v-bot)/span)*ih,x=(i:number)=>L+step*i+step/2,y0=y(0);
- const ticks=bot<0?[bot,0,top]:[0,top/2,top];
+ const ticks=bot<0?(pts.some(p=>p.value>0)?[bot,0,top]:[bot,0]):[0,top/2,top]; // nothing above zero: no second label on the zero line
  const grid=ticks.map(t=>'<line class="viz-grid'+(t===0?' gv-zero':'')+'" x1="'+L+'" x2="'+(W-R)+'" y1="'+y(t).toFixed(1)+'" y2="'+y(t).toFixed(1)+'"/><text class="viz-ytick" x="'+(L-8)+'" y="'+(y(t)+4).toFixed(1)+'" text-anchor="end">'+esc(o.format(t))+'</text>').join('');
  const bw=Math.max(3,Math.min(26,step*0.62)),r=Math.min(5,bw/2);
  const bars=pts.map((p,i)=>{if(p.value===0)return '';const yy=y(p.value),pos=p.value>0,h=Math.abs(yy-y0),bx=x(i)-bw/2,rr=Math.min(r,h);

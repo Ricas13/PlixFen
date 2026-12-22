@@ -1,12 +1,12 @@
 import {isSupportedCurrency} from './currency.ts';
-import {verifyStripeSignature} from './stripe-checkout.ts';
+import {verifyStripeSignature,createdByPlixFen} from './stripe-checkout.ts';
 const id=(v:unknown,prefix:string)=>{if(typeof v!=='string'||!v.startsWith(prefix)||!(/^[A-Za-z0-9_]+$/.test(v)))throw Error('invalid_stripe_event');return v;};
 const uuid=(v:unknown)=>{if(typeof v!=='string'||!(/^[a-f0-9-]{36}$/i.test(v)))throw Error('invalid_stripe_event');return v;};
 function integer(v:unknown){if(!Number.isSafeInteger(v)||Number(v)<=0)throw Error('invalid_stripe_event');return Number(v);}
 export function parseRecurringEvent(raw:Buffer,signature:string,secret:string,nowSeconds?:number){
  verifyStripeSignature(raw,signature,secret,nowSeconds);const event=JSON.parse(raw.toString('utf8'));if(event.livemode!==false)throw Error('live_payments_disabled');
  const o=event.data?.object;
- if(event.type==='checkout.session.completed'&&o?.mode==='subscription'){
+ if(event.type==='checkout.session.completed'&&o?.mode==='subscription'&&createdByPlixFen(o)){
  if(o.livemode!==false||o.status!=='complete')throw Error('invalid_stripe_event');
  return {kind:'bind' as const,eventId:id(event.id,'evt_'),account:id(event.account,'acct_'),checkoutId:uuid(o.metadata?.plixfen_checkout),sessionId:id(o.id,'cs_test_'),externalSubscriptionId:id(o.subscription,'sub_')};
  }

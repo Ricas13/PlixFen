@@ -5,6 +5,7 @@ import {issueCredit} from './customer-credit.ts';
 import {requireCapacity} from './capacity.ts';
 import {reserveCheckoutFunding,reserveProportionalUpgrade} from './checkout-funding.ts';
 import {catalogue,build} from './storefront.ts';
+import {minChargeMinor} from '../domain/currency.ts';
 import {changeTiming,multiPeriodUpgradeQuote} from '../domain/commercial.ts';
 type Scope={organisationId:string;sellerId:string;userId:string};
 async function owned(c:PoolClient,s:Scope,id?:string,lock=false){
@@ -52,7 +53,7 @@ export async function changePlan(s:Scope,id:string,target:string){
  const quote=multiPeriodUpgradeQuote(segments.map(seg=>({startMs:BigInt(new Date(seg.starts_at).getTime()),endMs:BigInt(new Date(seg.ends_at).getTime()),paidMinor:BigInt(seg.paid_minor),refundedMinor:0n,currency:seg.currency})),BigInt(next.priceMinor),BigInt(next.durationDays)*86400000n,next.currency,BigInt(now),BigInt(end));
  if(quote.additionalMinor>BigInt(Number.MAX_SAFE_INTEGER))throw Error('change_requires_review');
  if(sub.value_carved_until&&new Date(sub.value_carved_until).getTime()>=end)throw Error('change_ineligible');
- if(quote.additionalMinor<50n){
+ if(quote.additionalMinor<BigInt(minChargeMinor(next.currency))){
   // Difference below the processor minimum (or zero) and no unused value: apply the upgrade without a charge and record the waived amount.
   // Direct sellers only: reseller upgrades also consume wholesale credits and keep the reviewed path.
   const direct=await c.query("SELECT 1 FROM sellers WHERE organisation_id=$1 AND id=$2 AND kind='admin'",[s.organisationId,s.sellerId]);if(!direct.rowCount)throw Error('change_requires_review');

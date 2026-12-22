@@ -35,6 +35,8 @@ jobs:
       BOOTSTRAP_EMAIL: admin@example.test
       BOOTSTRAP_PASSWORD: test-password-very-long
       METRICS_TOKEN: ci-only-metrics-token-1234567890
+      # Throwaway: without it the pages for webhooks and a seller's own email server are switched off, and so would go untested.
+      AUTH_ENCRYPTION_KEY: "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up --build -d --wait
@@ -94,6 +96,9 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/audit-fixes-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/audit2-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/audit3-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/money-paths-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/operations-paths-db-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/security-paths-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/tenant-isolation-startup-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/access-explain-db-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/diagnostics-sharing-db-smoke.ts
@@ -108,6 +113,7 @@ jobs:
           docker compose exec -T app node --experimental-strip-types tests/support-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/broadcast-web-smoke.ts
           docker compose exec -T app node --experimental-strip-types tests/developer-web-smoke.ts
+          docker compose exec -T app node --experimental-strip-types tests/page-actions-web-smoke.ts
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
           docker compose exec -T app node --experimental-strip-types tests/journeys-web-smoke.ts
           docker compose exec -T app node tests/disconnect-smoke.mjs
@@ -162,6 +168,7 @@ jobs:
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/support-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/broadcast-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/developer-web-smoke.ts
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/page-actions-web-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/audit-fixes-db-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T app node --experimental-strip-types tests/tenant-isolation-startup-smoke.ts
           docker compose -f compose.yaml -f compose.secure.yaml exec -T postgres psql -v ON_ERROR_STOP=1 -U plixfen -d plixfen -c "DELETE FROM rate_limits;"
