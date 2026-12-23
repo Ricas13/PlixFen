@@ -1,0 +1,21 @@
+# GitHub opens a pull request when a library, the Docker base image or a CI action has an update. Nothing is merged automatically: the normal checks run on each one first.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+    groups:
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
+    ignore:
+      # A new major version of Node is a deliberate decision, tested on its own.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}

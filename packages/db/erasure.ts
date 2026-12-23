@@ -41,6 +41,11 @@ async function eraseCustomerInner(a:{organisationId:string;sellerId:string;custo
   await c.query('DELETE FROM account_invitations WHERE organisation_id=$1 AND seller_id=$2 AND (customer_id=$3 OR lower(email)=lower($4))',[a.organisationId,a.sellerId,a.customerId,cust.rows[0].email]);
   await tryStep(c,'inbox','DELETE FROM inbox_notifications WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[a.organisationId,a.sellerId,a.customerId]);
   await tryStep(c,'prefs','DELETE FROM notification_preferences WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[a.organisationId,a.sellerId,a.customerId]);
+  await tryStep(c,'reports','DELETE FROM problem_reports WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[a.organisationId,a.sellerId,a.customerId]);
+  await tryStep(c,'refcode','DELETE FROM referral_codes WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3',[a.organisationId,a.sellerId,a.customerId]);
+  // Someone they invited keeps the days they were promised; only what this person was still owed is dropped.
+  await tryStep(c,'refs',"DELETE FROM referrals WHERE organisation_id=$1 AND seller_id=$2 AND friend_id=$3",[a.organisationId,a.sellerId,a.customerId]);
+  await tryStep(c,'refowed','UPDATE referrals SET referrer_done_at=coalesce(referrer_done_at,now()) WHERE organisation_id=$1 AND seller_id=$2 AND referrer_id=$3',[a.organisationId,a.sellerId,a.customerId]);
   await c.query("UPDATE customer_accounts SET email=$4,display_name='Erased customer' WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[a.organisationId,a.sellerId,a.customerId,erasedEmail(a.customerId)]);
   await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,$3,'customer.erased',$4)",[a.organisationId,randomUUID(),a.actorUserId,JSON.stringify({by:a.by,subscriptionsEnded:subs.rowCount})]);
   await c.query('COMMIT');return {subscriptionsEnded:subs.rowCount??0,userAnonymised:anonymised,alreadyErased:false};
