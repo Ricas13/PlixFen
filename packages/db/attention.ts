@@ -12,6 +12,10 @@ export async function attentionItems(a:{organisationId:string;sellerId:string;ro
  add('payment_repairs','warning',repair,c=>plural(c,'payment')+' to check','These payments were accepted so customers were not kept waiting, but something looked unusual (amount, timing or no matching customer). Review them under Payments.','/payments');
  const disputes=await n("SELECT count(*)::int AS n FROM payment_disputes WHERE organisation_id=$1 AND seller_id=$2 AND state IN ('open','under_review')");
  add('disputes','critical',disputes,c=>plural(c,'payment dispute')+' open','A customer disputed a payment with their bank. Respond with evidence in Stripe or PayPal before the deadline, or the money is lost.','/payments');
+ const reports=await n("SELECT count(*)::int AS n FROM problem_reports WHERE organisation_id=$1 AND seller_id=$2 AND state='open'");
+ add('problem_reports','warning',reports,c=>plural(c,'customer problem')+' to answer','Customers wrote to say something is wrong and are waiting for a reply.','/reports');
+ const refs=await n("SELECT count(*)::int AS n FROM referrals WHERE organisation_id=$1 AND seller_id=$2 AND state='review'");
+ add('referrals','info',refs,c=>plural(c,'friend referral')+' to check','Both people signed in from the same internet connection. Approve or refuse the free days.','/referrals');
  const refunds=await n("SELECT count(*)::int AS n FROM retail_refund_requests WHERE organisation_id=$1 AND seller_id=$2 AND state='needs_review'");
  add('refunds_review','critical',refunds,c=>plural(c,'refund')+' need checking','A refund could not be confirmed with the payment processor. Check it before telling the customer.','/payments');
  const expiring=await n("SELECT count(*)::int AS n FROM commercial_subscriptions WHERE organisation_id=$1 AND seller_id=$2 AND state='paid' AND NOT cancel_at_period_end AND period_end>now() AND period_end<now()+interval '7 days'");

@@ -157,6 +157,11 @@ The platform page shows these as live checks ("Is this installation set up safel
 8. **Receiving money:** payments are accepted first and unusual ones appear under Payments > "Payments to check". Someone should look at that list (and at Needs attention) daily. Live card payments are not enabled in this version.
 9. **Customers' consent and privacy:** add your terms and privacy links under Storefront; know that "Delete my account" erases personal details but keeps payment records, and that a media server keeps the copy of the email it was given (disable or remove the account there).
 10. **Support access:** "Act as someone" is audited in the audit log of the organisation acted in. Review those entries periodically.
-11. **Support staff:** invite helpers under Customers > Support staff. They can look up customers and payments and change nothing. Remove them there when they leave; their sessions end at once.
+11. **Support staff:** invite helpers under Customers > Support staff. They can answer problem reports and look up customers and payments, and change nothing else. Remove them there when they leave; their sessions end at once.
 12. **Emailing customers:** needs the seller's own verified mail server (Email page). Set `PUBLIC_ORIGIN` so the opt-out link in each message points at your site, and `AUTH_ENCRYPTION_KEY` so opt-out links can be signed. Delivery is gradual: expect a large list to take several worker passes.
 13. **Developer tools:** webhooks need `AUTH_ENCRYPTION_KEY`. Webhook addresses must be https names that resolve to public addresses (`WEBHOOK_ALLOW_PRIVATE_HOSTS=true` only for local testing). Receivers should verify `X-PlixFen-Signature` and de-duplicate on `X-PlixFen-Delivery`; delivery is at least once.
+14. **Customers' problems:** someone should read Problem reports daily (they also appear under Needs attention). Replies are emailed only if the platform mail server is set.
+15. **Refer a friend:** off until you switch it on. It needs the background worker, because that is what adds the free days. Look at entries marked "Needs a check".
+16. **Languages:** ask a native speaker to read the customer pages in any language you plan to advertise. The wording is in `apps/web/translations.ts`.
+17. **Updates:** in GitHub, open Settings, then the security section, and switch on Dependabot alerts and security updates. Merge its pull requests once the checks are green.
+18. **Independent test:** hand `docs/SECURITY_TEST_BRIEF.md` to a tester before taking real money.
