@@ -59,6 +59,9 @@ try{
  assert.deepEqual([...missing].map(([s,p])=>p.replace(/[0-9a-f-]{36}/g,':id')+' → '+s),[],'customer pages have text with no translation: add it to apps/web/translations.ts');
  // ---- adding the same customer twice explains itself
  assert.equal((await call('POST','/customers',admin,{name:'Twin',email:'twin@c.test'})).status,303);r=await call('POST','/customers',admin,{name:'Twin',email:'Twin@c.test'});assert.equal(r.status,409);assert.ok((await r.text()).includes('already have a customer with that email'));
+ // ---- the phone's bottom bar: four main pages for each role
+ const bar=async(w:W)=>{const h=await (await call('GET','/',w)).text();const n=/<nav class="tabbar"[\s\S]*?<\/nav>/.exec(h)![0];return [...n.matchAll(/href="([^"]+)"/g)].map(x=>x[1]).slice(0,4);};
+ assert.deepEqual(await bar(admin),['/','/plans','/customers','/payments']);assert.deepEqual(await bar(cust),['/','/help','/inbox','/security']);
  // ---- choosing a language
  r=await call('POST','/language',null,{lang:'de'},{Referer:base+'/login'});assert.equal(r.status,303);assert.equal(r.headers.get('location'),'/login');assert.match(r.headers.get('set-cookie')??'',/pf_lang=de;.*HttpOnly/);
  r=await call('POST','/language',null,{lang:'de'},{Referer:'https://evil.test/login'});assert.equal(r.headers.get('location'),'/','never sends anyone to another site');r=await call('POST','/language',null,{lang:'xx'});assert.equal(r.headers.get('set-cookie'),null);
