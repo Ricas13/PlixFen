@@ -78,9 +78,9 @@ import {hostOnly,challengeName,MAX_DOMAINS_PER_SELLER} from '../../packages/doma
 import {messageEndsStream,streamCapabilities,type StreamAction} from '../../packages/domain/streams.ts';
 import {recordActivity,searchActivity,workspaceUsers} from '../../packages/db/activity.ts';
 import {chart,moneyFmt,intFmt} from './charts.ts';
-import {areaChart,barChart,kpi,signed} from './growth-charts.ts';
+import {areaChart,barChart,flowChart,kpi,change,verdict,verdictCard} from './growth-charts.ts';
 import {helpify,navTips} from './help.ts';
-import {sellerGrowth,isGrowthRange,sellerAnalytics,platformAnalytics,type GrowthRange} from '../../packages/db/analytics.ts';
+import {sellerGrowth,isGrowthRange,sellerAnalytics,platformAnalytics,type Growth,type GrowthRange} from '../../packages/db/analytics.ts';
 import {onboardingFor,skipStep,markStepDone,dismissTour,restartTour,type Onboarding} from '../../packages/db/onboarding.ts';
 import {nextStep} from '../../packages/domain/onboarding.ts';
 import {customerCredits} from '../../packages/db/customer-credit.ts';
@@ -945,20 +945,25 @@ async function expensesPage(s:Session,range:GrowthRange,msg:string|null){
 }
 async function growthPage(s:Session,range:GrowthRange){
  const g=await sellerGrowth(s.organisation_id,s.seller_id,range,s.currency);const money=fmtFor(g.currency);const per=range==='12m'?'month':range==='90d'?'week':'day';
- const delta=(a:{value:number}[])=>a.length?a.at(-1)!.value-a[0]!.value:0;const vals=(a:{value:number}[])=>a.map(p=>p.value);
  const seg='<div class="segmented" role="tablist" aria-label="Time frame">'+(Object.keys(rangeNames) as GrowthRange[]).map(k=>'<a href="/growth?range='+k+'"'+(k===range?' aria-current="page"':'')+' data-tip="Show the last '+rangeNames[k]+'">'+rangeNames[k]+'</a>').join('')+'</div>';
- const cards='<div class="grid kpis">'
-  +kpi({label:'Customers',value:String(g.totals.customers),sub:signed(delta(g.customers),intFmt)+' in '+rangeNames[range],spark:vals(g.customers),tip:'Everyone with an account on your plans page.',good:delta(g.customers)>0?true:null})
-  +kpi({label:'Paying now',value:String(g.totals.paying),sub:signed(delta(g.paying),intFmt)+' in '+rangeNames[range],spark:vals(g.paying),tip:'Customers with an active paid plan right now.',good:delta(g.paying)>0?true:delta(g.paying)<0?false:null})
-  +kpi({label:'Streams sold',value:String(g.totals.streams),sub:signed(delta(g.streams),intFmt)+' in '+rangeNames[range],spark:vals(g.streams),tip:'Total simultaneous streams across all active paid plans.',good:delta(g.streams)>0?true:delta(g.streams)<0?false:null})
-  +kpi({label:'Profit',value:money(g.totals.profit),sub:'last '+rangeNames[range],spark:vals(g.profit),tip:'Money received, minus refunds and anything you paid wholesale.',good:g.totals.profit>0?true:g.totals.profit<0?false:null})+'</div>';
- const top=g.topPlans.length?'<div class="gv-top"><strong>Most popular plans</strong>'+g.topPlans.map(p=>'<div class="gv-toprow"><span>'+escape(p.name)+'</span><span class="muted">'+p.sales+' sold</span><div class="bar"><i data-w="'+Math.round(p.sales/g.topPlans[0]!.sales*100)+'"></i></div></div>').join('')+'</div>':'';
+ const cards=growthCards(g,money);
+ const said=verdictCard(verdict({range:rangeNames[range],joined:g.totals.joined,left:g.totals.left,paying:change(g.totals.paying,g.before.paying,intFmt),profit:change(g.totals.profit,g.before.profit,money),profitNow:money(g.totals.profit),any:Boolean(g.totals.paying||g.before.paying||g.totals.joined||g.totals.left||g.currency)}));
+ const top=g.topPlans.length?'<div class="gv-top">'+g.topPlans.map(p=>'<div class="gv-toprow"><span>'+escape(p.name)+'</span><span class="muted">'+p.sales+' sold</span><div class="bar"><i data-w="'+Math.round(p.sales/g.topPlans[0]!.sales*100)+'"></i></div></div>').join('')+'</div>':'<div class="viz-empty">No plans sold in this time frame.</div>';
  const charts='<div class="viz-grid-2">'
   +'<div class="card">'+areaChart({id:'g-cust',title:'Customers',subtitle:'Everyone, and those who are paying',series:[{name:'All customers',cls:'s1',points:g.customers},{name:'Paying',cls:'s2',points:g.paying}],format:intFmt,empty:'No customers yet. Share your plans page to get your first one.'})+'</div>'
+  +'<div class="card">'+flowChart({id:'g-flow',title:'Joined and left',subtitle:'Who was paying at the end of each '+per+', compared with its start',up:g.joined,down:g.left,empty:'Nobody has joined or left in this time frame.'})+'</div>'
+  +'<div class="card">'+barChart({id:'g-sales',title:'Plans sold',subtitle:'New purchases and renewals per '+per,points:g.sales,format:intFmt,unit:'Plans sold',trend:per,empty:'No plans sold in this time frame.'})+'</div>'
+  +'<div class="card">'+barChart({id:'g-profit',title:'Profit',subtitle:g.currency?'Per '+per+' in '+g.currency+' (received − refunds − wholesale)':'Per '+per,points:g.profit,format:money,unit:'Profit',trend:per,empty:'No payments in this time frame yet.'})+'</div>'
   +'<div class="card">'+areaChart({id:'g-streams',title:'Streams sold',subtitle:'Simultaneous streams on active plans',series:[{name:'Streams',cls:'s1',points:g.streams}],format:intFmt,empty:'No active plans yet.'})+'</div>'
-  +'<div class="card">'+barChart({id:'g-sales',title:'Plans sold',subtitle:'New purchases and renewals per '+per,points:g.sales,format:intFmt,unit:'Plans sold',empty:'No plans sold in this time frame.'})+top+'</div>'
-  +'<div class="card">'+barChart({id:'g-profit',title:'Profit',subtitle:g.currency?'Per '+per+' in '+g.currency+' (received − refunds − wholesale)':'Per '+per,points:g.profit,format:money,unit:'Profit',empty:'No payments in this time frame yet.'})+'</div></div>';
- return layout('Growth','<p class="lead">How your business is growing. Pick a time frame.</p><div class="viz-section">'+seg+cards+charts+'</div>',s);
+  +'<div class="card"><figure class="viz"><figcaption><strong>Most popular plans</strong><span>Sold in the last '+rangeNames[range]+', renewals included</span></figcaption>'+top+'</figure></div></div>';
+ return layout('Growth','<p class="lead">How your business is growing. Pick a time frame.</p><div class="viz-section">'+seg+said+cards+charts+'</div>',s,'/growth');
+}
+// The four headline numbers. Counts are compared with the moment the time frame began, profit with the equally long stretch just before it.
+function growthCards(g:Growth,money:(n:number)=>string){
+ const name=rangeNames[g.range],vals=(a:{value:number}[])=>a.map(p=>p.value);
+ const count=(k:'customers'|'paying'|'streams',label:string,tip:string)=>kpi({label,value:String(g.totals[k]),sub:'from '+intFmt(g.before[k])+', '+name+' ago',spark:vals(g[k]),tip,change:change(g.totals[k],g.before[k],intFmt)});
+ return '<div class="grid kpis">'+count('customers','Customers','Everyone with an account on your plans page.')+count('paying','Paying now','Customers with an active paid plan right now.')+count('streams','Streams sold','Total simultaneous streams across all active paid plans.')
+  +kpi({label:'Profit',value:money(g.totals.profit),sub:'from '+money(g.before.profit)+', the '+name+' before',spark:vals(g.profit),tip:'Money received in the last '+name+', minus refunds and anything you paid wholesale.',change:change(g.totals.profit,g.before.profit,money)})+'</div>';
 }
 
 function currencyCard(s:Session){
@@ -966,13 +971,9 @@ function currencyCard(s:Session){
  return '<section class="section card"><h2>Your currency</h2><p>New plans, promotions and reports use <strong>'+escape(currencyLabel(cur))+'</strong>'+(s.currency?'':' (the default)')+'.</p><form method="post" action="/settings/currency" class="editor">'+csrf(s)+'<label>Type a symbol or code<input name="currency" list="cur-list" placeholder="£  €  zł  SEK …" maxlength="20" autocomplete="off" required></label><datalist id="cur-list">'+currencyList.map(c=>'<option value="'+escape(c.code)+'">'+escape(c.name+' '+c.symbol)+'</option>').join('')+'</datalist><button class="button">Change currency</button></form></section>';
 }
 async function overviewSummary(s:Session){
- const g=await sellerGrowth(s.organisation_id,s.seller_id,'30d',s.currency);const money=fmtFor(g.currency);const vals=(a:{value:number}[])=>a.map(p=>p.value),d=(a:{value:number}[])=>a.at(-1)!.value-a[0]!.value;
- return '<section class="section viz-section"><h2>At a glance<span class="tip" tabindex="0" role="note" aria-label="The last 30 days." data-tip="The last 30 days.">?</span></h2><div class="grid kpis">'
-  +kpi({label:'Customers',value:String(g.totals.customers),sub:signed(d(g.customers),intFmt)+' this month',spark:vals(g.customers),tip:'Everyone with an account on your plans page.',good:d(g.customers)>0?true:null})
-  +kpi({label:'Paying now',value:String(g.totals.paying),sub:signed(d(g.paying),intFmt)+' this month',spark:vals(g.paying),tip:'Customers with an active paid plan right now.',good:d(g.paying)>0?true:d(g.paying)<0?false:null})
-  +kpi({label:'Streams sold',value:String(g.totals.streams),sub:signed(d(g.streams),intFmt)+' this month',spark:vals(g.streams),tip:'Total simultaneous streams across active paid plans.',good:d(g.streams)>0?true:d(g.streams)<0?false:null})
-  +kpi({label:'Profit',value:money(g.totals.profit),sub:'last 30 days',spark:vals(g.profit),tip:'Money received, minus refunds and anything you paid wholesale.',good:g.totals.profit>0?true:g.totals.profit<0?false:null})
-  +'</div><p><a class="button secondary" href="/growth">See growth over time</a></p></section>'+currencyCard(s);
+ const g=await sellerGrowth(s.organisation_id,s.seller_id,'30d',s.currency);const money=fmtFor(g.currency);
+ return '<section class="section viz-section"><h2>At a glance<span class="tip" tabindex="0" role="note" aria-label="The last 30 days." data-tip="The last 30 days.">?</span></h2>'+growthCards(g,money)
+  +'<p><a class="button secondary" href="/growth">See growth over time</a></p></section>'+currencyCard(s);
 }
 async function accessCard(s:Session){
  const r=await customerAccess(s.organisation_id,s.seller_id,s.user_id);
