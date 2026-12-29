@@ -50,7 +50,7 @@ export async function deliverCustomerEmails(send:Send=smtpSend){
  await Promise.all(r.rows.map(async n=>{let state='needs_review';try{
   const to=(await pool.query('SELECT c.email FROM customer_accounts c WHERE (c.organisation_id,c.seller_id,c.id)=($1,$2,$3)',[n.organisation_id,n.seller_id,n.customer_id])).rows[0]?.email;
   const pref=(await pool.query('SELECT email_enabled FROM notification_preferences WHERE (organisation_id,seller_id,customer_id)=($1,$2,$3)',[n.organisation_id,n.seller_id,n.customer_id])).rows[0];
-  if(!to||pref?.email_enabled===false)state='none';else{await sendForSeller(n.organisation_id,n.seller_id,to,'PlixFen notification',n.message,send);state='sent';}
+  if(!to||pref?.email_enabled===false)state='none';else{await sendForSeller(n.organisation_id,n.seller_id,to,'PlixFen notification',n.email_text??n.message,send);state='sent';}
  }catch(e){if(notSent(e)&&Date.now()-new Date(n.created_at).getTime()<86400000)state='queued';/* anything else is held for review; never blindly resent */}
  await pool.query("UPDATE inbox_notifications SET email_state=$4,email_lease_until=CASE WHEN $4='queued' THEN now()+interval '15 minutes' END WHERE organisation_id=$1 AND seller_id=$2 AND id=$3 AND email_state='sending'",[n.organisation_id,n.seller_id,n.id,state]);}));
 }

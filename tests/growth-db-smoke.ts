@@ -26,6 +26,29 @@ try{
  assert.deepEqual([g.totals.paying,g.totals.streams],[2,6],'two paying customers on a 3-stream plan');assert.equal(g.currency,'GBP');
  assert.equal(g.totals.sales,2);assert.equal(g.topPlans[0]!.name,'Standard');assert.equal(g.topPlans[0]!.sales,2);
  assert.equal(g.totals.revenue,2000+500,'payments plus wholesale sold');assert.equal(g.totals.profit,2000+500-300-200,'minus refunds and wholesale bought');
+ // Joined and left, and what each total is compared with. Every joined − left must add up to the change in paying customers.
+ assert.deepEqual([g.totals.joined,g.totals.left,g.before.paying,g.before.customers,g.before.profit],[2,0,0,0,0]);
+ {const C=R(),sc=R();await q('INSERT INTO organisations VALUES($1,$2)',[C,'Gr flow']);await q("INSERT INTO sellers VALUES($1,$2,'admin')",[C,sc]);
+  try{await q('SET session_replication_role=replica');
+   const buy=async(c:string,from:number,days:number,amount:number)=>{const sub=R(),pay=R(),pv=R();await q("INSERT INTO plan_versions(organisation_id,seller_id,plan_id,id,version,name,provider,price_minor,currency,duration_days,billing,streams) VALUES($1,$2,$3,$4,1,'P','jellyfin',1000,'GBP',30,'recurring',1)",[C,sc,R(),pv]);
+    await q("INSERT INTO commercial_subscriptions(organisation_id,seller_id,id,customer_id,version_id,provider,server_id,state,period_start,period_end,price_minor,currency) VALUES($1,$2,$3,$4,$5,'jellyfin',$6,'paid',now()-$7::int*interval '1 day',now()-$7::int*interval '1 day'+$8::int*interval '1 day',$9,'GBP')",[C,sc,sub,c,pv,srv,from,days,amount]);
+    await q("INSERT INTO paid_value_intervals(organisation_id,seller_id,id,subscription_id,payment_id,starts_at,ends_at,paid_minor,currency) VALUES($1,$2,$3,$4,$5,now()-$6::int*interval '1 day',now()-$6::int*interval '1 day'+$7::int*interval '1 day',$8,'GBP')",[C,sc,R(),sub,pay,from,days,amount]);
+    await q("INSERT INTO payment_transactions(organisation_id,seller_id,id,merchant_id,checkout_id,external_payment_id,amount_minor,currency,settled_at) VALUES($1,$2,$3,$4,$5,$6,$7,'GBP',now()-$8::int*interval '1 day')",[C,sc,pay,R(),R(),'p_'+pay,amount,from]);};
+   const stay=await cust(C,sc,50),gone=await cust(C,sc,50),fresh=await cust(C,sc,5);
+   await buy(stay,45,30,1000);await buy(stay,15,30,1000); // renews on time, on a new subscription: neither joined nor left
+   await buy(gone,40,30,1000);                            // stops 10 days ago
+   await buy(fresh,5,30,500);
+   await q('SET session_replication_role=DEFAULT');
+   const f=await sellerGrowth(C,sc,'30d');assert.deepEqual([f.totals.joined,f.totals.left,f.before.paying,f.totals.paying],[1,1,2,2],'one joined, one left, and an on-time renewal is neither');
+   assert.deepEqual([f.before.customers,f.totals.customers],[2,3]);assert.deepEqual([f.before.profit,f.totals.profit],[2000,1500],'profit against the 30 days before');
+   for(const r of ['7d','30d','90d','12m'] as const){const x=await sellerGrowth(C,sc,r);assert.equal(x.totals.joined-x.totals.left,x.totals.paying-x.before.paying,r+' adds up');x.paying.forEach((p,i)=>assert.equal(x.joined[i]!.value-x.left[i]!.value,p.value-(i?x.paying[i-1]!.value:x.before.paying),r+' bucket '+i));}
+   // All income stopped: the fall is still shown, in the currency it used to come in.
+   await q('SET session_replication_role=replica');await q("UPDATE payment_transactions SET settled_at=settled_at-interval '16 days' WHERE organisation_id=$1 AND settled_at>now()-interval '30 days'",[C]);await q('SET session_replication_role=DEFAULT');
+   const z=await sellerGrowth(C,sc,'7d');assert.deepEqual([z.currency,z.currencyFromBefore,z.totals.profit],[null,false,0]);
+   const old=await sellerGrowth(C,sc,'30d');assert.equal(old.currencyFromBefore,false);
+   await q('SET session_replication_role=replica');await q("UPDATE payment_transactions SET settled_at=now()-interval '10 days' WHERE organisation_id=$1",[C]);await q('SET session_replication_role=DEFAULT');
+   const fell=await sellerGrowth(C,sc,'7d');assert.deepEqual([fell.currency,fell.currencyFromBefore,fell.totals.profit,fell.before.profit],['GBP',true,0,3500]);
+  }finally{await q('SET session_replication_role=replica');for(const t of ['paid_value_intervals','commercial_subscriptions','payment_transactions','plan_versions','customer_accounts'])await q('DELETE FROM '+t+' WHERE organisation_id=$1',[C]);await q('SET session_replication_role=DEFAULT');}}
  const g7=await sellerGrowth(A,sa,'7d');assert.equal(g7.customers.length,7);assert.equal(g7.totals.sales,1,'only the purchase inside 7 days');const g12=await sellerGrowth(A,sa,'12m');assert.equal(g12.customers.length,12);assert.equal(g12.totals.customers,2);const g90=await sellerGrowth(A,sa,'90d');assert.equal(g90.customers.length,13);
  const other=await sellerGrowth(B,sb,'30d');assert.deepEqual([other.totals.customers,other.totals.paying,other.totals.profit],[1,0,0],'another seller sees only their own');
  await assert.rejects(sellerGrowth(A,sa,'1y' as never),/invalid_range/);

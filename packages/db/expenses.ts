@@ -24,14 +24,14 @@ export async function listExpenses(a:Actor,limit=100):Promise<Expense[]>{
 export type Profit={range:GrowthRange;currency:string|null;income:GrowthSeries;costs:GrowthSeries;profit:GrowthSeries;totals:{income:number;costs:number;profit:number;margin:number|null};byCategory:{category:string;amount:number}[];otherCurrencies:{currency:string;amount:number}[]};
 // True profit = income after refunds and wholesale (as on the Growth page) minus recorded expenses, in one currency. Expenses in other currencies are listed, never converted.
 export async function profitAfterCosts(a:Actor,range:GrowthRange,preferred?:string|null):Promise<Profit>{
- const g=await sellerGrowth(a.organisationId,a.sellerId,range,preferred);
+ const g=await sellerGrowth(a.organisationId,a.sellerId,range,preferred),earnedIn=g.currencyFromBefore?null:g.currency;
  const exp=await pool.query('SELECT incurred_on::text AS d,category,currency,amount_minor FROM expenses WHERE organisation_id=$1 AND seller_id=$2 AND voided_at IS NULL AND incurred_on>=$3::date AND incurred_on<$4::date',[a.organisationId,a.sellerId,buckets(range)[0]!.start,buckets(range).at(-1)!.end]);
  // A seller who has recorded costs but has no sales yet still gets a currency to show them in: their chosen one, else the most recent expense's.
- const currency=g.currency??preferred??exp.rows[0]?.currency??null;
+ const currency=earnedIn??preferred??exp.rows[0]?.currency??null;
  const bs=buckets(range),costs=bs.map(()=>0),cats=new Map<string,number>(),others=new Map<string,number>();
  for(const r of exp.rows){const amt=Number(r.amount_minor);if(r.currency!==currency){others.set(r.currency,(others.get(r.currency)??0)+amt);continue;}
   const t=Date.parse(r.d+'T00:00:00Z'),i=bs.findIndex(b=>t>=b.start.getTime()&&t<b.end.getTime());if(i<0)continue;costs[i]!+=amt;cats.set(r.category,(cats.get(r.category)??0)+amt);}
- const income=g.profit.map(p=>({label:p.label,value:p.value})),c:GrowthSeries=bs.map((b,i)=>({label:b.label,value:costs[i]!})),profit=income.map((p,i)=>({label:p.label,value:g.currency===currency?p.value-costs[i]!:-costs[i]!}));
- const inc=g.currency===currency?g.totals.profit:0,cost=costs.reduce((x,y)=>x+y,0),gross=g.currency===currency?g.totals.revenue:0;
- return {range,currency,income:g.currency===currency?income:income.map(p=>({label:p.label,value:0})),costs:c,profit,totals:{income:inc,costs:cost,profit:inc-cost,margin:gross>0?Math.round((inc-cost)/gross*1000)/10:null},byCategory:[...cats].map(([category,amount])=>({category,amount})).sort((x,y)=>y.amount-x.amount),otherCurrencies:[...others].map(([currency,amount])=>({currency,amount}))};
+ const income=g.profit.map(p=>({label:p.label,value:p.value})),c:GrowthSeries=bs.map((b,i)=>({label:b.label,value:costs[i]!})),profit=income.map((p,i)=>({label:p.label,value:earnedIn===currency?p.value-costs[i]!:-costs[i]!}));
+ const inc=earnedIn===currency?g.totals.profit:0,cost=costs.reduce((x,y)=>x+y,0),gross=earnedIn===currency?g.totals.revenue:0;
+ return {range,currency,income:earnedIn===currency?income:income.map(p=>({label:p.label,value:0})),costs:c,profit,totals:{income:inc,costs:cost,profit:inc-cost,margin:gross>0?Math.round((inc-cost)/gross*1000)/10:null},byCategory:[...cats].map(([category,amount])=>({category,amount})).sort((x,y)=>y.amount-x.amount),otherCurrencies:[...others].map(([currency,amount])=>({currency,amount}))};
 }

@@ -49,6 +49,21 @@ export async function grantAccessInTx(c:PoolClient,a:Actor,f:GrantInput,opts:Gra
   return {id,subscriptionId:sub,endsAt:end};
  }
 }
+// Free days given by the platform itself (refer a friend), inside a SERIALIZABLE transaction the caller owns. They go on the plan the customer has, or had last. Returns false when
+// they have to wait: no plan yet, a card subscription that renews by itself (its dates belong to the processor), a server move in progress, or a full server.
+export async function grantRewardInTx(c:PoolClient,a:{organisationId:string;sellerId:string},customerId:string,days:number,note:string){
+ const p=[a.organisationId,a.sellerId];
+ if((await c.query("SELECT 1 FROM recurring_contracts WHERE organisation_id=$1 AND seller_id=$2 AND customer_id=$3 AND status IN ('active','past_due','awaiting_payment')",[...p,customerId])).rowCount)return false;
+ const sub=(await c.query("SELECT s.id,s.period_end,s.server_id FROM commercial_subscriptions s JOIN customer_accounts a ON (a.organisation_id,a.seller_id,a.id)=(s.organisation_id,s.seller_id,s.customer_id) AND a.email NOT LIKE '%@deleted.invalid' WHERE s.organisation_id=$1 AND s.seller_id=$2 AND s.customer_id=$3 AND s.state IN ('paid','expired') ORDER BY s.period_end DESC,s.id LIMIT 1 FOR UPDATE OF s",[...p,customerId])).rows[0];if(!sub)return false;
+ if((await c.query("SELECT 1 FROM migration_executions WHERE organisation_id=$1 AND seller_id=$2 AND subscription_id=$3 AND state NOT IN ('completed','rolled_back','recovered')",[...p,sub.id])).rowCount)return false;
+ try{await requireCapacity(c,a.organisationId,sub.server_id,a.sellerId,customerId);}catch(e){if(e instanceof Error&&['server_capacity_exhausted','capacity_not_configured'].includes(e.message))return false;throw e;}
+ const w=grantWindow(new Date(sub.period_end),days),id=randomUUID();
+ await c.query("UPDATE commercial_subscriptions SET state='paid',period_end=$4 WHERE organisation_id=$1 AND seller_id=$2 AND id=$3",[...p,sub.id,w.end]);
+ await c.query("INSERT INTO manual_grants(organisation_id,seller_id,id,customer_id,subscription_id,kind,days,starts_at,ends_at,note) VALUES($1,$2,$3,$4,$5,'comp',$6,$7,$8,$9)",[...p,id,customerId,sub.id,days,w.start,w.end,note]);
+ await c.query("INSERT INTO provider_jobs(organisation_id,seller_id,id,operation_key,kind,payload) VALUES($1,$2,$3,$4,'sandbox_reconcile',$5)",[...p,randomUUID(),'manual-grant:'+id,JSON.stringify({subscriptionId:sub.id})]);
+ await c.query("INSERT INTO audit_events(organisation_id,id,actor_id,action,metadata) VALUES($1,$2,NULL,'access.referral_days',$3)",[a.organisationId,randomUUID(),JSON.stringify({grantId:id,days})]);
+ return true;
+}
 // Undo the most recent grant on a subscription: its days come off the end date and its money drops out of the totals.
 export async function voidGrant(a:Actor,id:string){
  const c=await pool.connect();try{await c.query('BEGIN');await requireAdmin(c,a);
