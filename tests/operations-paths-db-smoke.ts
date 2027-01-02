@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {removeOrganisations} from './support/organisations.ts';
 import {randomUUID} from 'node:crypto';
 process.env.ENABLE_PROVIDER_SANDBOX='true';process.env.ENABLE_SEERR_SANDBOX='true';process.env.MEDIA_ENCRYPTION_KEY='b'.repeat(64);
 const seerrOrigin='https://seerr-'+randomUUID().replaceAll('-','').slice(0,12)+'.example.test';process.env.SEERR_ALLOWED_ORIGINS=seerrOrigin;
@@ -66,7 +67,7 @@ try{
   await q("INSERT INTO platform_billing_rates(organisation_id,period_start,period_end,currency,base_minor,customer_minor,basis,configured_by) SELECT o,'2020-01-01','2020-02-01','GBP',0,0,'peak',$2 FROM unnest($1::uuid[]) o",[orgs,op]);await q("INSERT INTO platform_billing_rates(organisation_id,period_start,period_end,currency,base_minor,customer_minor,basis,configured_by) VALUES($1,'2020-02-01','2020-03-01','GBP',5,0,'peak',$2)",[good,op]);
   await q("INSERT INTO platform_usage_daily(organisation_id,day,active_paid_customers) SELECT $1,d,1 FROM generate_series('2020-02-01'::date,'2020-02-29'::date,interval '1 day') d",[good]);
   try{await generateClosedPlatformStatements();assert.equal((await q('SELECT 1 FROM platform_billing_statements WHERE organisation_id=$1',[good])).rowCount,1);}
-  finally{for(const t of ['platform_billing_statements','platform_usage_daily','platform_billing_rates'])await q('DELETE FROM '+t+' WHERE organisation_id=ANY($1)',[[...orgs,good]]).catch(()=>{});await q('DELETE FROM organisations WHERE id=ANY($1)',[orgs]);}
+  finally{for(const t of ['platform_billing_statements','platform_usage_daily','platform_billing_rates'])await q('DELETE FROM '+t+' WHERE organisation_id=ANY($1)',[[...orgs,good]]).catch(()=>{});await removeOrganisations(q,orgs);}
  });
  await S.run('7 reconciliation reports our payments only, and none twice',async()=>{
   const merchant=R();await q("INSERT INTO merchant_accounts(organisation_id,seller_id,id,provider,external_account_id,test_mode,status) VALUES($1,$2,$3,'stripe','acct_x1',true,'verified')",[A.org,A.seller,merchant]);

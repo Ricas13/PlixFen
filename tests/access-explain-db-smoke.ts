@@ -10,6 +10,9 @@ const input=(t:typeof A,over:Record<string,string>={})=>({customerId:t.customer,
 try{
  let e=(await whyAccess(A.actor,A.customer))!;assert.equal(e.verdict,'none','no plan yet');
  const g=await grantAccess(A.actor,input(A));await resolveDesiredAccess(A.org,A.seller,g.subscriptionId);
+ // The worker and a payment can recalculate the same customer's access at the same moment: every one of them gets the answer.
+ for(let i=0;i<5;i++){const all=await Promise.all(Array.from({length:6},()=>resolveDesiredAccess(A.org,A.seller,g.subscriptionId)));assert.ok(all.every(x=>x.policy.enabled));}
+
  e=(await whyAccess(A.actor,A.customer))!;assert.equal(e.verdict,'has_access');assert.ok(e.plans[0]!.reasons.some(r=>/Active until/.test(r.text)));
  // an admin hold is explained, and lifted
  await changeManualHold({...A.actor},g.subscriptionId,'suspend','chargeback risk');e=(await whyAccess(A.actor,A.customer))!;assert.equal(e.verdict,'no_access');assert.ok(e.plans[0]!.reasons.some(r=>/administrator paused/.test(r.text)&&/chargeback risk/.test(r.text)),'the hold and its reason are shown');assert.ok(e.plans[0]!.fixes.some(f=>/Operations/.test(f)));
