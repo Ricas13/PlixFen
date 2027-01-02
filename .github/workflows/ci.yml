@@ -6,10 +6,10 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22.16.0'
+          node-version: '22.24.0'
       - run: npm install --ignore-scripts
       - run: npm run typecheck
       - run: npm test
@@ -38,7 +38,7 @@ jobs:
       # Throwaway: without it the pages for webhooks and a seller's own email server are switched off, and so would go untested.
       AUTH_ENCRYPTION_KEY: "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker compose up --build -d --wait
       - run: docker compose run --rm --no-deps app npm test
       - run: |
