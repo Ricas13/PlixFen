@@ -17,7 +17,13 @@ export function currentContext(){return contextStore.getStore()??{kind:'system'}
 // Pool sizing: each node can hold up to PG_POOL_MAX connections, so (nodes x PG_POOL_MAX) must stay below the database's max_connections.
 // Keep-alive and an idle timeout let a pool notice a failed-over or restarted database; application_name shows each node in pg_stat_activity.
 const poolMax=Math.min(Math.max(Number(process.env.PG_POOL_MAX??10)||10,2),100);
-const options={max:poolMax,connectionTimeoutMillis:5000,statement_timeout:10000,keepAlive:true,keepAliveInitialDelayMillis:10000,idleTimeoutMillis:30000,application_name:'plixfen-'+(process.env.INSTANCE_ID||'node').slice(0,40)};
+// Every connection runs in UTC regardless of the server's default: calendar-day intervals ('30 days') are DST-aware in a local time zone and would
+// make subscription periods 30 days +/- 1 hour, and date_trunc/::date would cut days at local midnight. (Works through poolers that reject startup options.)
+// Also: a session may not sit idle inside a transaction for more than 5 minutes. Row timestamps are taken when a transaction starts, so a transaction that lingers would commit rows
+// "in the past" that readers that already moved on would miss (the outbound webhook scanner re-reads the last 15 minutes to catch these; this keeps the lag well inside that).
+// The pool waits for both before handing the connection out.
+const onConnect=async(c:pg.ClientBase)=>{for(const sql of ["SET TIME ZONE 'UTC'","SET idle_in_transaction_session_timeout='5min'"])await c.query(sql).catch(()=>{});};
+const options={onConnect,max:poolMax,connectionTimeoutMillis:5000,statement_timeout:10000,keepAlive:true,keepAliveInitialDelayMillis:10000,idleTimeoutMillis:30000,application_name:'plixfen-'+(process.env.INSTANCE_ID||'node').slice(0,40)};
 const systemPool=new pg.Pool(options);
 // A separate least-privilege credential is used for tenant contexts when configured.
 // Without it (development installs running as the database owner) a single pool is
@@ -26,11 +32,6 @@ export const tenantRlsConfigured=Boolean(process.env.PG_TENANT_USER);
 const tenantPool=tenantRlsConfigured?new pg.Pool({...options,user:process.env.PG_TENANT_USER,password:process.env.PG_TENANT_PASSWORD}):systemPool;
 type AnyQuery=(...args:any[])=>Promise<any>;
 // An idle connection that the server drops (failover, restart) emits 'error'; without a listener that would crash the process.
-// Every connection runs in UTC regardless of the server's default: calendar-day intervals ('30 days') are DST-aware in a local time zone and would
-// make subscription periods 30 days +/- 1 hour, and date_trunc/::date would cut days at local midnight. (Works through poolers that reject startup options.)
-// Also: a session may not sit idle inside a transaction for more than 5 minutes. Row timestamps are taken when a transaction starts, so a transaction that lingers would commit rows
-// "in the past" that readers that already moved on would miss (the outbound webhook scanner re-reads the last 15 minutes to catch these; this keeps the lag well inside that).
-for(const p of new Set([systemPool,tenantPool]))p.on('connect',c=>{c.query("SET TIME ZONE 'UTC'").catch(()=>{});c.query("SET idle_in_transaction_session_timeout='5min'").catch(()=>{});});
 for(const p of new Set([systemPool,tenantPool]))p.on('error',e=>console.warn('Idle database connection lost; the pool will reconnect:',(e as {code?:string}).code??e.name));
 // Errors that mean "the server was not reachable / was going away" (safe to retry before a statement has run, and for plain reads).
 export const transientDbError=(e:unknown)=>{const x=e as {code?:string;message?:string};return ['ECONNREFUSED','ECONNRESET','ETIMEDOUT','ENOTFOUND','EPIPE','57P01','57P02','57P03','08000','08001','08003','08004','08006'].includes(x?.code??'')||/Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error/.test(x?.message??'');};
